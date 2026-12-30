@@ -3,3 +3,5 @@ dist/
 .workbuddy/
 *.miora
 .DS_Store
+
+.wbapp_*.genie
