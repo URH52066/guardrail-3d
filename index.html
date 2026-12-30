@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>护栏 3D 预览</title>
+  <link rel="icon" href="data:," /> <!-- 空 favicon，避免浏览器请求 favicon.ico 产生 404 -->
+  <link rel="stylesheet" href="./src/style.css" />
+
+  <!--
+    importmap 是“静态预览兜底”用的：
+    · 通过 npm run dev（Vite）打开时，Vite 会把 main.js 里的 'three' 重写成 node_modules 里的本地包，
+      浏览器不会用到下面的映射，离线也能跑；
+    · 如果直接双击 index.html，或被静态预览面板打开（没有 Vite 处理裸模块名），
+      浏览器会按下面的映射去 CDN 加载 three，页面同样能正常显示，不会白屏。
+  -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <!-- 3D 画布区域：占满除右侧面板外的所有空间 -->
+    <div id="viewer">
+      <!-- 首屏提示：加载中显示转圈，超时未启动则变成文字指引（杜绝白屏） -->
+      <div id="boot-tip" class="boot-tip">
+        <div class="boot-tip__spinner"></div>
+        <p>正在加载 3D 场景…</p>
+      </div>
+    </div>
+
+    <!-- 右侧控制面板：固定 240px 宽 -->
+    <aside id="panel" aria-label="护栏配置面板">
+      <header class="panel__header">
+        <h1 class="panel__title">护栏预览</h1>
+        <p class="panel__subtitle">边框颜色与长度实时调整</p>
+      </header>
+
+      <section class="group" aria-labelledby="group-color">
+        <h2 class="group__title" id="group-color">边框颜色</h2>
+        <div class="colors" id="color-options" role="group" aria-label="边框颜色">
+          <button type="button" class="color-btn is-active" data-color="#1a1a1a" aria-pressed="true">
+            <span class="color-btn__swatch" style="--swatch: #1a1a1a"></span>
+            <span>黑色</span>
+            <span class="color-btn__check" aria-hidden="true">✓</span>
+          </button>
+          <button type="button" class="color-btn" data-color="#ffffff" aria-pressed="false">
+            <span class="color-btn__swatch" style="--swatch: #ffffff"></span>
+            <span>白色</span>
+            <span class="color-btn__check" aria-hidden="true">✓</span>
+          </button>
+          <button type="button" class="color-btn" data-color="#d4af37" aria-pressed="false">
+            <span class="color-btn__swatch" style="--swatch: #d4af37"></span>
+            <span>金色</span>
+            <span class="color-btn__check" aria-hidden="true">✓</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="group" aria-labelledby="group-length">
+        <h2 class="group__title" id="group-length">长度</h2>
+        <div class="length">
+          <input
+            id="length-input"
+            class="length__input"
+            type="number"
+            value="120"
+            min="20"
+            max="800"
+            step="1"
+            inputmode="decimal"
+            autocomplete="off"
+            aria-describedby="length-hint"
+          />
+          <span class="length__unit">cm</span>
+        </div>
+        <p class="hint" id="length-hint">默认 120 cm，可输入 20–800 cm</p>
+        <p class="ratio">
+          <span>缩放比例</span>
+          <span class="ratio__value" id="ratio-value">×1.00</span>
+        </p>
+      </section>
+
+      <footer class="panel__footer">
+        <button type="button" id="reset-btn" class="reset-btn">重置</button>
+      </footer>
+    </aside>
+  </div>
+
+  <script>
+    // 白屏兜底：8 秒后场景仍未启动时，给出明确原因和解决办法，而不是让用户面对一片空白
+    // （常见原因：静态预览 / 直接双击打开了 index.html 且 CDN 不可达、断网、GLB 路径不对、浏览器不支持 WebGL）
+    setTimeout(function () {
+      if (window.__SCENE_READY__) return; // main.js 首帧渲染成功后会把该标记设为 true
+      var tip = document.getElementById('boot-tip');
+      if (!tip) return;
+      tip.innerHTML =
+        '<p><strong>3D 场景还没有启动</strong></p>' +
+        '<p>请在项目根目录执行 <code>npm run dev</code>，然后访问 <code>http://localhost:5173</code>。</p>' +
+        '<p>如果已经通过网址打开，请检查网络（静态打开时需要从 CDN 加载 three.js）、<code>models/护栏.glb</code> 是否存在，或换用支持 WebGL 的浏览器。</p>';
+    }, 8000);
+  </script>
+
+  <!-- 用相对路径 ./src/main.js：Vite 能正常处理，静态预览时也能按相对路径找到文件 -->
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
