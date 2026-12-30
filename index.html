@@ -6,6 +6,10 @@
   <title>护栏花箱 · 3D 定制预览</title>
   <link rel="icon" href="data:," /> <!-- 空 favicon，避免浏览器请求 favicon.ico 产生 404 -->
   <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
+  <!-- 网页品牌字体（加载失败时自动回退系统字体，不影响功能） -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;700;900&family=Noto+Sans+SC:wght@400;500;700;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./src/style.css" />
 
   <!--
@@ -33,7 +37,7 @@
           <span class="brand__mark" aria-hidden="true"></span>
           <div class="brand__text">
             <h1 class="brand__title">护栏花箱 · 3D 定制预览</h1>
-            <p class="brand__desc">自由调整整体与细部尺寸、边框配色与表面工艺，实时查看产品效果</p>
+            <p class="brand__desc">自由调整整体与细部尺寸、边框配色与品牌标识，实时查看产品效果</p>
           </div>
         </div>
         <span class="topbar__badge">实时渲染</span>
@@ -49,46 +53,33 @@
           <div class="boot-tip__spinner" aria-hidden="true"></div>
           <p class="boot-tip__text">加载中，请稍候</p>
         </div>
+
+        <!-- 画布悬浮工具条：一键开关自动旋转 -->
+        <div class="viewer-tools">
+          <button type="button" id="auto-rotate-btn" class="tool-btn" aria-pressed="false" title="开启或关闭模型自动旋转">
+            <span class="tool-btn__icon" aria-hidden="true">⟳</span>
+            <span>自动旋转</span>
+          </button>
+        </div>
       </div>
 
-      <!-- 右侧控制面板：桌面固定 240px，手机端自动移到底部并占满宽度 -->
+      <!-- 右侧控制面板：桌面固定 340px，手机端自动移到底部并占满宽度 -->
       <aside id="panel" aria-label="产品参数配置面板">
         <div class="panel__body">
-          <!-- 组 1：尺寸参数（整体尺寸 + 可展开的细部结构参数） -->
+          <!-- 组 1：尺寸参数（滑块 + 数值输入；整体尺寸 + 可展开的细部结构参数） -->
           <section class="group" aria-labelledby="group-size">
             <div class="group__head">
-              <h2 class="group__title" id="group-size">尺寸参数</h2>
+              <h2 class="group__title" id="group-size">尺寸参数 · 精细调整</h2>
               <label class="switch" title="开启后修改整体尺寸时三轴等比例缩放">
                 <input type="checkbox" id="uniform-toggle" />
                 <span class="switch__track" aria-hidden="true"><span class="switch__thumb"></span></span>
                 <span class="switch__label">等比例</span>
               </label>
             </div>
-            <p class="hint">0.1–500 cm（最小 1 mm），整体尺寸按轴缩放</p>
+            <p class="hint">滑块快速调节，输入框精确到 0.1 cm（最小 1 mm）– 500 cm</p>
 
-            <div class="fields">
-              <div class="field">
-                <label class="field__label" for="length-input">长度</label>
-                <div class="field__control">
-                  <input id="length-input" class="field__input dim-input" data-dim="length" type="number" value="120" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
-                  <span class="field__unit">cm</span>
-                </div>
-              </div>
-              <div class="field">
-                <label class="field__label" for="width-input">宽度</label>
-                <div class="field__control">
-                  <input id="width-input" class="field__input dim-input" data-dim="width" type="number" value="25" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
-                  <span class="field__unit">cm</span>
-                </div>
-              </div>
-              <div class="field">
-                <label class="field__label" for="height-input">高度</label>
-                <div class="field__control">
-                  <input id="height-input" class="field__input dim-input" data-dim="height" type="number" value="80" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
-                  <span class="field__unit">cm</span>
-                </div>
-              </div>
-            </div>
+            <!-- 整体尺寸滑块行（由 main.js 按 DIM_SPECS 生成） -->
+            <div id="overall-dims" class="dim-list"></div>
 
             <p class="ratio" aria-live="polite">
               <span class="ratio__label">当前比例</span>
@@ -97,7 +88,7 @@
 
             <!-- 展开 / 收起细部结构参数（10 项，默认收起，保持面板清爽） -->
             <button type="button" id="detail-toggle" class="detail-toggle" aria-expanded="false" aria-controls="detail-params">
-              <span class="detail-toggle__text">细部结构参数</span>
+              <span class="detail-toggle__text">部件细节 · 精细调整</span>
               <span class="detail-toggle__right">
                 <span class="detail-toggle__meta">10 项</span>
                 <span class="detail-toggle__arrow" aria-hidden="true">▾</span>
@@ -106,88 +97,7 @@
 
             <div id="detail-params" class="detail-params" hidden>
               <p class="hint">细部为绝对尺寸（cm），整体尺寸在此基础上按轴缩放</p>
-
-              <p class="detail-sub">面板</p>
-              <div class="detail-fields">
-                <div class="field">
-                  <label class="field__label" for="panel-length-input">面板长度</label>
-                  <div class="field__control">
-                    <input id="panel-length-input" class="field__input dim-input" data-dim="panelLength" type="number" value="100" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
-                    <span class="field__unit">cm</span>
-                  </div>
-                </div>
-                <div class="field">
-                  <label class="field__label" for="panel-height-input">面板高度</label>
-                  <div class="field__control">
-                    <input id="panel-height-input" class="field__input dim-input" data-dim="panelHeight" type="number" value="50" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
-                    <span class="field__unit">cm</span>
-                  </div>
-                </div>
-                <div class="field">
-                  <label class="field__label" for="panel-clearance-input">面板离地</label>
-                  <div class="field__control">
-                    <input id="panel-clearance-input" class="field__input dim-input" data-dim="panelClearance" type="number" value="12" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
-                    <span class="field__unit">cm</span>
-                  </div>
-                </div>
-                <div class="field">
-                  <label class="field__label" for="panel-thickness-input">面板厚度</label>
-                  <div class="field__control">
-                    <input id="panel-thickness-input" class="field__input dim-input" data-dim="panelThickness" type="number" value="1.8" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
-                    <span class="field__unit">cm</span>
-                  </div>
-                </div>
-              </div>
-
-              <p class="detail-sub">底座</p>
-              <div class="detail-fields">
-                <div class="field">
-                  <label class="field__label" for="base-length-input">底座长度</label>
-                  <div class="field__control">
-                    <input id="base-length-input" class="field__input dim-input" data-dim="baseLength" type="number" value="120" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
-                    <span class="field__unit">cm</span>
-                  </div>
-                </div>
-                <div class="field">
-                  <label class="field__label" for="base-width-input">底座宽度</label>
-                  <div class="field__control">
-                    <input id="base-width-input" class="field__input dim-input" data-dim="baseWidth" type="number" value="25" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
-                    <span class="field__unit">cm</span>
-                  </div>
-                </div>
-                <div class="field">
-                  <label class="field__label" for="base-height-input">底座高度</label>
-                  <div class="field__control">
-                    <input id="base-height-input" class="field__input dim-input" data-dim="baseHeight" type="number" value="2" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
-                    <span class="field__unit">cm</span>
-                  </div>
-                </div>
-              </div>
-
-              <p class="detail-sub">框架</p>
-              <div class="detail-fields">
-                <div class="field">
-                  <label class="field__label" for="tube-diameter-input">圆管粗细</label>
-                  <div class="field__control">
-                    <input id="tube-diameter-input" class="field__input dim-input" data-dim="tubeDiameter" type="number" value="3.3" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
-                    <span class="field__unit">cm</span>
-                  </div>
-                </div>
-                <div class="field">
-                  <label class="field__label" for="post-inset-input">立柱内缩</label>
-                  <div class="field__control">
-                    <input id="post-inset-input" class="field__input dim-input" data-dim="postInset" type="number" value="10" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
-                    <span class="field__unit">cm</span>
-                  </div>
-                </div>
-                <div class="field">
-                  <label class="field__label" for="arc-radius-input">圆弧半径</label>
-                  <div class="field__control">
-                    <input id="arc-radius-input" class="field__input dim-input" data-dim="arcRadius" type="number" value="15" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
-                    <span class="field__unit">cm</span>
-                  </div>
-                </div>
-              </div>
+              <div id="detail-dims" class="dim-list"></div>
             </div>
           </section>
 
@@ -257,6 +167,107 @@
                 <output id="rotation-value" for="rotation-input">0°</output>
               </div>
               <input id="rotation-input" class="range" type="range" min="0" max="360" step="1" value="0" />
+            </div>
+          </section>
+
+          <!-- 组 5：品牌标识（默认徽标 + 文字 / 上传我的 LOGO） -->
+          <section class="group" aria-labelledby="group-brand">
+            <button type="button" id="brand-expand" class="detail-toggle" aria-expanded="false" aria-controls="brand-content">
+              <span class="detail-toggle__text">品牌标识 · 字体 / LOGO</span>
+              <span class="detail-toggle__right">
+                <span class="detail-toggle__meta" id="brand-status">未启用</span>
+                <span class="detail-toggle__arrow" aria-hidden="true">▾</span>
+              </span>
+            </button>
+
+            <div id="brand-content" class="brand-content" hidden>
+              <div class="brand-enable">
+                <span class="brand-enable__label">在面板上显示品牌</span>
+                <label class="switch">
+                  <input type="checkbox" id="brand-toggle" />
+                  <span class="switch__track" aria-hidden="true"><span class="switch__thumb"></span></span>
+                  <span class="switch__label">显示</span>
+                </label>
+              </div>
+
+              <div class="tabs" id="brand-tabs" role="tablist">
+                <button type="button" class="tab is-active" data-tab="text" role="tab" aria-selected="true">默认徽标 + 文字</button>
+                <button type="button" class="tab" data-tab="logo" role="tab" aria-selected="false">上传我的 LOGO</button>
+              </div>
+
+              <!-- 文字模式 -->
+              <div id="brand-text-panel" class="brand-panel">
+                <div class="brand-grid">
+                  <div class="brand-field">
+                    <label for="brand-en">英文标识</label>
+                    <input id="brand-en" type="text" value="MYLOVERY" maxlength="24" autocomplete="off" />
+                  </div>
+                  <div class="brand-field">
+                    <label for="brand-zh">中文标识</label>
+                    <input id="brand-zh" type="text" value="麦浪陶陶" maxlength="20" autocomplete="off" />
+                  </div>
+                </div>
+                <div class="brand-grid">
+                  <div class="brand-field">
+                    <label for="brand-en-font">英文字体</label>
+                    <select id="brand-en-font">
+                      <option value="Montserrat" selected>Montserrat</option>
+                      <option value="Arial">Arial</option>
+                      <option value="Georgia">Georgia</option>
+                      <option value="Times New Roman">Times New Roman</option>
+                      <option value="Impact">Impact</option>
+                    </select>
+                  </div>
+                  <div class="brand-field">
+                    <label for="brand-zh-font">中文字体</label>
+                    <select id="brand-zh-font">
+                      <option value="Noto Sans SC" selected>Noto Sans SC</option>
+                      <option value="Microsoft YaHei">微软雅黑</option>
+                      <option value="PingFang SC">苹方</option>
+                      <option value="SimHei">黑体</option>
+                      <option value="KaiTi">楷体</option>
+                      <option value="SimSun">宋体</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="brand-weight">
+                  <span>字重</span>
+                  <div class="chips" id="brand-weight-chips">
+                    <button type="button" data-weight="400">常规</button>
+                    <button type="button" data-weight="500">中等</button>
+                    <button type="button" data-weight="700" class="is-active">加粗</button>
+                    <button type="button" data-weight="900">特粗</button>
+                  </div>
+                </div>
+                <div class="pick-row">
+                  <label class="field__label" for="brand-color-input">文字颜色</label>
+                  <div class="pick-row__control">
+                    <input type="color" id="brand-color-input" class="color-picker" value="#2b2b2b" aria-label="品牌文字颜色" />
+                    <span class="pick-row__hex" id="brand-color-hex">#2B2B2B</span>
+                  </div>
+                </div>
+                <p class="hint">网页字体加载失败时自动使用系统字体</p>
+              </div>
+
+              <!-- LOGO 上传模式 -->
+              <div id="brand-logo-panel" class="brand-panel" hidden>
+                <label class="upload-zone" id="logo-dropzone">
+                  <input type="file" id="logo-file" accept="image/*" hidden />
+                  <span class="upload-zone__title">点击选择或拖入 LOGO 图片</span>
+                  <span class="upload-zone__hint">PNG / JPG / SVG / WebP，透明底效果最佳</span>
+                </label>
+                <div id="logo-preview" class="logo-preview" hidden>
+                  <img id="logo-preview-img" alt="LOGO 预览" />
+                  <button type="button" id="logo-clear" class="logo-clear">移除</button>
+                </div>
+                <div class="slider-row">
+                  <div class="slider-row__head">
+                    <label for="logo-scale">LOGO 大小</label>
+                    <output id="logo-scale-value" for="logo-scale">70%</output>
+                  </div>
+                  <input id="logo-scale" class="range" type="range" min="20" max="100" step="1" value="70" />
+                </div>
+              </div>
             </div>
           </section>
         </div>

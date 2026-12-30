@@ -1,12 +1,12 @@
 /* ============================================================
    护栏花箱 · 3D 定制预览 —— 页面样式（完整版）
-   布局：顶部标题栏 + 左侧 3D 画布占满剩余空间 + 右侧控制面板 240px
+   布局：顶部标题栏 + 左侧 3D 画布占满剩余空间 + 右侧控制面板 340px
    响应式：≤768px 时面板自动移到底部、宽度占满、控件放大方便触控
-   风格：简洁商务（浅灰画布 + 白色面板 + 深墨色主按钮）
+   风格：简洁商务（浅灰画布 + 白色面板 + 深墨色主按钮 + 暖铜色滑块）
    ============================================================ */
 
 :root {
-  --panel-width: 240px;
+  --panel-width: 340px;
   --topbar-height: 68px;
   --stage-bg: #f5f5f5;
   --panel-bg: #ffffff;
@@ -18,6 +18,9 @@
   --line-strong: #cfd3da;
   --accent: #1f2937;
   --accent-dark: #111827;
+  --bronze: #b4733a;          /* 滑块填充与激活行高亮（呼应参考图） */
+  --bronze-soft: #fdf3ea;
+  --bronze-line: #f0d9c2;
   --danger: #c0392b;
   --control-height: 38px;
   --radius: 6px;
@@ -45,7 +48,7 @@ body {
   flex-direction: column;
   width: 100%;
   height: 100vh;
-  height: 100dvh; /* 移动端地址栏收起时也刚好占满 */
+  height: 100dvh;
 }
 
 .workspace {
@@ -55,7 +58,6 @@ body {
   width: 100%;
 }
 
-/* 3D 画布区域：flex:1 吃掉除面板外的全部宽度，min-width:0 防止 canvas 撑破布局 */
 #viewer {
   position: relative;
   flex: 1 1 auto;
@@ -65,7 +67,7 @@ body {
 }
 
 #viewer canvas {
-  display: block; /* 去掉 canvas 默认的行内元素底部空隙 */
+  display: block;
 }
 
 /* ---------- 顶部标题栏 ---------- */
@@ -92,7 +94,6 @@ body {
   min-width: 0;
 }
 
-/* 品牌左侧深色竖条，突出产品感 */
 .brand__mark {
   flex: 0 0 auto;
   width: 4px;
@@ -132,7 +133,66 @@ body {
   letter-spacing: 0.06em;
 }
 
-/* ---------- 加载中提示层（居中显示，只盖住 3D 区域，不挡控制面板） ---------- */
+/* ---------- 画布悬浮工具条：自动旋转 ---------- */
+.viewer-tools {
+  position: absolute;
+  left: 20px;
+  bottom: 20px;
+  z-index: 3;
+  display: flex;
+  gap: 8px;
+}
+
+.tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.tool-btn:hover {
+  border-color: #aeb4be;
+  background: #ffffff;
+}
+
+.tool-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(31, 41, 55, 0.15);
+}
+
+.tool-btn__icon {
+  font-size: 17px;
+  line-height: 1;
+}
+
+.tool-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.tool-btn[aria-pressed="true"] .tool-btn__icon {
+  animation: tool-spin 3s linear infinite;
+}
+
+@keyframes tool-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- 加载中提示层（居中显示，只盖住 3D 区域） ---------- */
 .boot-tip {
   position: absolute;
   inset: 0;
@@ -203,19 +263,17 @@ body {
   border-left: 1px solid var(--line);
 }
 
-/* 中间内容区可独立滚动，底部重置按钮始终可见 */
 .panel__body {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 18px 10px;
+  padding: 12px 16px 10px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
-/* 每个控制组纵向排列，内部元素等距 8px */
 .group {
   display: flex;
   flex-direction: column;
@@ -224,7 +282,7 @@ body {
 
 .group + .group {
   padding-top: 8px;
-  border-top: 1px solid var(--line); /* 组间细分隔线，整齐有序 */
+  border-top: 1px solid var(--line);
 }
 
 .group__head {
@@ -301,78 +359,127 @@ body {
   color: var(--ink-2);
 }
 
-/* ---------- 尺寸输入（三行：长度 / 宽度 / 高度） ---------- */
-.fields {
+/* ---------- 尺寸滑块行：标签 + 滑块 + 数值框 + 单位 ---------- */
+.dim-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
 }
 
-.field {
-  display: flex;
+.dim-row {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr) 58px 20px;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  min-height: 34px;
+  padding: 2px 5px;
+  border-radius: var(--radius);
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.field__label {
-  flex: 0 0 40px;
-  font-size: 13px;
+/* 正在拖动或聚焦的行高亮（呼应参考图） */
+.dim-row:focus-within,
+.dim-row.is-active {
+  background: var(--bronze-soft);
+  box-shadow: inset 0 0 0 1px var(--bronze-line);
+}
+
+.dim-row__label {
+  font-size: 12px;
   color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.field__control {
-  position: relative;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.field__input {
+.dim-row__range,
+.range {
   width: 100%;
-  height: var(--control-height);
-  padding: 0 32px 0 10px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.dim-row__range {
+  height: 20px;
+}
+
+.dim-row__range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--bronze) 0 var(--pct, 0%), #e8e3dd var(--pct, 0%) 100%);
+}
+
+.dim-row__range::-webkit-slider-thumb {
+  width: 15px;
+  height: 15px;
+  margin-top: -5.5px;
+  border: 2px solid var(--bronze);
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.dim-row__range::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--bronze) 0 var(--pct, 0%), #e8e3dd var(--pct, 0%) 100%);
+}
+
+.dim-row__range::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--bronze);
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.dim-row__input {
+  width: 100%;
+  height: 28px;
+  padding: 0 4px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   background: #ffffff;
   color: var(--ink-3);
   font-family: inherit;
-  font-size: 15px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
   font-variant-numeric: tabular-nums;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
   appearance: textfield;
   -moz-appearance: textfield;
 }
 
-/* 去掉数字输入框自带的上下小箭头，界面更干净（键盘 ↑↓ 仍可用） */
-.field__input::-webkit-outer-spin-button,
-.field__input::-webkit-inner-spin-button {
+.dim-row__input::-webkit-outer-spin-button,
+.dim-row__input::-webkit-inner-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
 
-.field__input:hover {
+.dim-row__input:hover {
   border-color: #aeb4be;
 }
 
-.field__input:focus {
+.dim-row__input:focus {
   outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(31, 41, 55, 0.08);
+  border-color: var(--bronze);
+  box-shadow: 0 0 0 2px rgba(180, 115, 58, 0.15);
 }
 
-/* 输入超出范围时的提示态（不改变模型，失焦后自动夹取） */
-.field__input.is-invalid {
+.dim-row__input.is-invalid {
   border-color: var(--danger);
-  box-shadow: 0 0 0 3px rgba(192, 57, 43, 0.08);
+  box-shadow: 0 0 0 2px rgba(192, 57, 43, 0.12);
 }
 
-.field__unit {
-  position: absolute;
-  right: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  font-size: 12px;
+.dim-row__unit {
+  font-size: 11px;
   color: var(--muted);
-  pointer-events: none;
 }
 
 .hint {
@@ -409,7 +516,7 @@ body {
   white-space: nowrap;
 }
 
-/* ---------- 细部结构参数：展开 / 收起按钮 + 折叠区 ---------- */
+/* ---------- 折叠按钮 + 折叠区 ---------- */
 .detail-toggle {
   display: flex;
   align-items: center;
@@ -417,8 +524,7 @@ body {
   gap: 8px;
   width: 100%;
   min-height: 28px;
-  margin-top: 0;
-  padding: 6px 10px;
+  padding: 5px 10px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   background: #fafbfc;
@@ -469,7 +575,8 @@ body {
   transform: rotate(180deg);
 }
 
-.detail-params {
+.detail-params,
+.brand-content {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -479,13 +586,14 @@ body {
   background: #fafbfc;
 }
 
-.detail-params[hidden] {
+.detail-params[hidden],
+.brand-content[hidden] {
   display: none;
 }
 
 .detail-sub {
   margin: 4px 0 0;
-  padding-top: 6px;
+  padding: 5px 0 0;
   border-top: 1px solid var(--line);
   font-size: 11px;
   font-weight: 600;
@@ -499,30 +607,7 @@ body {
   border-top: none;
 }
 
-.detail-fields {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.detail-params .field__label {
-  flex: 0 0 58px;
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.detail-params .field__input {
-  height: 34px;
-  font-size: 14px;
-  padding-right: 30px;
-}
-
-.detail-params .field__unit {
-  font-size: 11px;
-  right: 8px;
-}
-
-/* ---------- 颜色预设按钮（三列整齐排布） ---------- */
+/* ---------- 颜色预设按钮 ---------- */
 .colors {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -530,6 +615,7 @@ body {
 }
 
 .color-btn {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -558,7 +644,6 @@ body {
   box-shadow: 0 0 0 3px rgba(31, 41, 55, 0.15);
 }
 
-/* 当前选中态：深色描边 + 浅底 + 加粗 + 右上角对勾 */
 .color-btn.is-active {
   border-color: var(--accent);
   background: #f4f5f7;
@@ -572,31 +657,24 @@ body {
   height: 20px;
   border-radius: 50%;
   background: var(--swatch);
-  border: 1px solid rgba(0, 0, 0, 0.14); /* 白色色块也能看清边界 */
+  border: 1px solid rgba(0, 0, 0, 0.14);
 }
 
 .color-btn__check {
   position: absolute;
-  opacity: 0;
-  font-size: 10px;
-  color: var(--accent);
-  transition: opacity 0.15s ease;
-}
-
-.color-btn {
-  position: relative;
-}
-
-.color-btn__check {
   top: 3px;
   right: 5px;
+  font-size: 10px;
+  color: var(--accent);
+  opacity: 0;
+  transition: opacity 0.15s ease;
 }
 
 .color-btn.is-active .color-btn__check {
   opacity: 1;
 }
 
-/* ---------- 自定义颜色 / 面板颜色 ---------- */
+/* ---------- 自定义颜色行 ---------- */
 .pick-row {
   display: flex;
   align-items: center;
@@ -606,6 +684,8 @@ body {
 
 .pick-row .field__label {
   flex: 0 0 auto;
+  font-size: 13px;
+  color: var(--ink-2);
   white-space: nowrap;
 }
 
@@ -650,7 +730,7 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- 滑块（金属度 / 粗糙度 / 旋转角度） ---------- */
+/* ---------- 普通滑块（金属度 / 粗糙度 / 旋转 / LOGO 大小） ---------- */
 .slider-row {
   display: flex;
   flex-direction: column;
@@ -673,13 +753,7 @@ body {
 }
 
 .range {
-  width: 100%;
   height: 18px;
-  margin: 0;
-  background: transparent;
-  cursor: pointer;
-  appearance: none;
-  -webkit-appearance: none;
 }
 
 .range::-webkit-slider-runnable-track {
@@ -712,7 +786,6 @@ body {
   border: 2px solid #ffffff;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
 }
 
 .range:focus-visible {
@@ -723,10 +796,206 @@ body {
   box-shadow: 0 0 0 3px rgba(31, 41, 55, 0.22);
 }
 
+/* ---------- 品牌标识：开关、标签页、输入、字重、上传 ---------- */
+.brand-enable {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand-enable__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius);
+  background: #eceef1;
+}
+
+.tab {
+  height: 30px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tab.is-active {
+  background: #ffffff;
+  color: var(--ink-3);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.brand-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.brand-panel[hidden] {
+  display: none;
+}
+
+.brand-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.brand-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.brand-field label {
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.brand-field input,
+.brand-field select {
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: #ffffff;
+  color: var(--ink-3);
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.brand-field input:focus,
+.brand-field select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(31, 41, 55, 0.1);
+}
+
+.brand-weight {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.brand-weight > span {
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.chips {
+  display: flex;
+  gap: 4px;
+}
+
+.chips button {
+  min-width: 40px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: #ffffff;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.chips button.is-active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.upload-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 74px;
+  padding: 10px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  background: #ffffff;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.upload-zone:hover,
+.upload-zone.is-dragover {
+  border-color: var(--bronze);
+  background: var(--bronze-soft);
+}
+
+.upload-zone__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.upload-zone__hint {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.logo-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: #ffffff;
+}
+
+.logo-preview[hidden] {
+  display: none;
+}
+
+.logo-preview img {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-height: 46px;
+  object-fit: contain;
+}
+
+.logo-clear {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: #ffffff;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
 /* ---------- 重置按钮（吸在面板底部） ---------- */
 .panel__footer {
   flex: 0 0 auto;
-  padding: 8px 18px 10px;
+  padding: 8px 16px 10px;
   border-top: 1px solid var(--line);
   background: var(--panel-bg);
 }
@@ -761,8 +1030,8 @@ body {
 
 /* ============================================================
    响应式适配（手机 / 窄屏 ≤768px）：
-   · 控制面板自动移到底部、宽度占满
-   · 输入框与按钮放大、字号 ≥16px（防止 iOS 自动缩放），方便触控
+   · 控制面板移到底部、宽度占满
+   · 滑块、输入框与按钮放大，字号 ≥16px，方便手指操作
    ============================================================ */
 @media (max-width: 768px) {
   :root {
@@ -793,6 +1062,17 @@ body {
     display: none;
   }
 
+  .viewer-tools {
+    left: 12px;
+    bottom: 12px;
+  }
+
+  .tool-btn {
+    height: 44px;
+    padding: 0 16px;
+    font-size: 14px;
+  }
+
   .workspace {
     flex-direction: column;
   }
@@ -805,48 +1085,58 @@ body {
   #panel {
     flex: 0 0 auto;
     width: 100%;
-    max-height: 48vh; /* 面板占底部最多 48%，上方留给 3D 画布 */
+    max-height: 48vh;
     border-left: none;
     border-top: 1px solid var(--line);
     box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.04);
   }
 
   .panel__body {
-    gap: 14px;
-    padding: 14px 16px 12px;
+    gap: 12px;
+    padding: 12px 14px 10px;
   }
 
   .group + .group {
-    padding-top: 12px;
+    padding-top: 10px;
   }
 
-  /* 手机端三个尺寸输入框横向三列，每个都够大、方便手指输入 */
-  .fields {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 10px;
+  /* 手机端滑块行：放大滑块、数值框与触控热区 */
+  .dim-row {
+    grid-template-columns: 66px minmax(0, 1fr) 68px 20px;
+    gap: 8px;
+    min-height: 48px;
+    padding: 4px 6px;
   }
 
-  .field {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 5px;
-  }
-
-  .field__label {
-    flex: 0 0 auto;
+  .dim-row__label {
     font-size: 13px;
-    font-weight: 500;
   }
 
-  .field__input {
-    font-size: 16px; /* ≥16px 避免 iOS Safari 聚焦时放大页面 */
-    text-align: center;
-    padding: 0 30px 0 8px;
+  .dim-row__range {
+    height: 36px;
   }
 
-  .field__unit {
-    right: 8px;
+  .dim-row__range::-webkit-slider-runnable-track {
+    height: 6px;
+  }
+
+  .dim-row__range::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+    margin-top: -8px;
+  }
+
+  .dim-row__range::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
+  }
+
+  .dim-row__input {
+    height: 42px;
+    font-size: 16px;
+  }
+
+  .dim-row__unit {
     font-size: 12px;
   }
 
@@ -859,37 +1149,16 @@ body {
     font-size: 12px;
   }
 
-  .detail-params {
-    padding: 12px;
-    gap: 8px;
+  .brand-field input,
+  .brand-field select,
+  .tab {
+    height: 42px;
+    font-size: 15px;
   }
 
-  .detail-fields {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-
-  .detail-params .field {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 4px;
-  }
-
-  .detail-params .field__label {
-    flex: 0 0 auto;
+  .chips button {
+    height: 36px;
     font-size: 13px;
-  }
-
-  .detail-params .field__input {
-    height: 48px;
-    font-size: 16px;
-    padding: 0 30px 0 8px;
-    text-align: center;
-  }
-
-  .detail-params .field__unit {
-    font-size: 12px;
   }
 
   .colors {
@@ -957,35 +1226,11 @@ body {
   }
 
   .panel__footer {
-    padding: 10px 16px 14px;
+    padding: 10px 14px 14px;
   }
 
   .reset-btn {
     height: 50px;
     font-size: 16px;
-  }
-}
-
-/* 更窄的手机（≤380px）：微调内边距，保证三列输入框不拥挤 */
-@media (max-width: 380px) {
-  .panel__body {
-    padding: 12px 12px 10px;
-  }
-
-  .fields {
-    gap: 6px;
-  }
-
-  .field__input {
-    padding: 0 26px 0 6px;
-    font-size: 15px;
-  }
-
-  .field__unit {
-    right: 6px;
-  }
-
-  .panel__footer {
-    padding: 10px 12px 12px;
   }
 }
