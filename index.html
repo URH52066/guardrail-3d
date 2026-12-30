@@ -33,7 +33,7 @@
           <span class="brand__mark" aria-hidden="true"></span>
           <div class="brand__text">
             <h1 class="brand__title">护栏花箱 · 3D 定制预览</h1>
-            <p class="brand__desc">自由调整长宽高、边框配色与表面工艺，实时查看产品效果</p>
+            <p class="brand__desc">自由调整整体与细部尺寸、边框配色与表面工艺，实时查看产品效果</p>
           </div>
         </div>
         <span class="topbar__badge">实时渲染</span>
@@ -54,37 +54,37 @@
       <!-- 右侧控制面板：桌面固定 240px，手机端自动移到底部并占满宽度 -->
       <aside id="panel" aria-label="产品参数配置面板">
         <div class="panel__body">
-          <!-- 组 1：尺寸参数（独立调整 + 等比例开关） -->
+          <!-- 组 1：尺寸参数（整体尺寸 + 可展开的细部结构参数） -->
           <section class="group" aria-labelledby="group-size">
             <div class="group__head">
               <h2 class="group__title" id="group-size">尺寸参数</h2>
-              <label class="switch" title="开启后修改任意一项，三轴同步等比例缩放">
+              <label class="switch" title="开启后修改整体尺寸时三轴等比例缩放">
                 <input type="checkbox" id="uniform-toggle" />
                 <span class="switch__track" aria-hidden="true"><span class="switch__thumb"></span></span>
                 <span class="switch__label">等比例</span>
               </label>
             </div>
-            <p class="hint">关闭：只改所填那一项；开启：三轴等比缩放</p>
+            <p class="hint">0.1–500 cm（最小 1 mm），整体尺寸按轴缩放</p>
 
-            <div class="fields" id="dimension-fields">
-              <div class="field" data-dim="length">
+            <div class="fields">
+              <div class="field">
                 <label class="field__label" for="length-input">长度</label>
                 <div class="field__control">
-                  <input id="length-input" class="field__input" type="number" value="120" min="20" max="800" step="1" inputmode="decimal" autocomplete="off" />
+                  <input id="length-input" class="field__input dim-input" data-dim="length" type="number" value="120" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
                   <span class="field__unit">cm</span>
                 </div>
               </div>
-              <div class="field" data-dim="width">
+              <div class="field">
                 <label class="field__label" for="width-input">宽度</label>
                 <div class="field__control">
-                  <input id="width-input" class="field__input" type="number" value="25" min="4" max="400" step="1" inputmode="decimal" autocomplete="off" />
+                  <input id="width-input" class="field__input dim-input" data-dim="width" type="number" value="25" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
                   <span class="field__unit">cm</span>
                 </div>
               </div>
-              <div class="field" data-dim="height">
+              <div class="field">
                 <label class="field__label" for="height-input">高度</label>
                 <div class="field__control">
-                  <input id="height-input" class="field__input" type="number" value="80" min="10" max="600" step="1" inputmode="decimal" autocomplete="off" />
+                  <input id="height-input" class="field__input dim-input" data-dim="height" type="number" value="80" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
                   <span class="field__unit">cm</span>
                 </div>
               </div>
@@ -94,6 +94,101 @@
               <span class="ratio__label">当前比例</span>
               <span class="ratio__value" id="ratio-value">长×1.00 宽×1.00 高×1.00</span>
             </p>
+
+            <!-- 展开 / 收起细部结构参数（10 项，默认收起，保持面板清爽） -->
+            <button type="button" id="detail-toggle" class="detail-toggle" aria-expanded="false" aria-controls="detail-params">
+              <span class="detail-toggle__text">细部结构参数</span>
+              <span class="detail-toggle__right">
+                <span class="detail-toggle__meta">10 项</span>
+                <span class="detail-toggle__arrow" aria-hidden="true">▾</span>
+              </span>
+            </button>
+
+            <div id="detail-params" class="detail-params" hidden>
+              <p class="hint">细部为绝对尺寸（cm），整体尺寸在此基础上按轴缩放</p>
+
+              <p class="detail-sub">面板</p>
+              <div class="detail-fields">
+                <div class="field">
+                  <label class="field__label" for="panel-length-input">面板长度</label>
+                  <div class="field__control">
+                    <input id="panel-length-input" class="field__input dim-input" data-dim="panelLength" type="number" value="100" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
+                    <span class="field__unit">cm</span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label class="field__label" for="panel-height-input">面板高度</label>
+                  <div class="field__control">
+                    <input id="panel-height-input" class="field__input dim-input" data-dim="panelHeight" type="number" value="50" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
+                    <span class="field__unit">cm</span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label class="field__label" for="panel-clearance-input">面板离地</label>
+                  <div class="field__control">
+                    <input id="panel-clearance-input" class="field__input dim-input" data-dim="panelClearance" type="number" value="12" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
+                    <span class="field__unit">cm</span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label class="field__label" for="panel-thickness-input">面板厚度</label>
+                  <div class="field__control">
+                    <input id="panel-thickness-input" class="field__input dim-input" data-dim="panelThickness" type="number" value="1.8" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
+                    <span class="field__unit">cm</span>
+                  </div>
+                </div>
+              </div>
+
+              <p class="detail-sub">底座</p>
+              <div class="detail-fields">
+                <div class="field">
+                  <label class="field__label" for="base-length-input">底座长度</label>
+                  <div class="field__control">
+                    <input id="base-length-input" class="field__input dim-input" data-dim="baseLength" type="number" value="120" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
+                    <span class="field__unit">cm</span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label class="field__label" for="base-width-input">底座宽度</label>
+                  <div class="field__control">
+                    <input id="base-width-input" class="field__input dim-input" data-dim="baseWidth" type="number" value="25" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
+                    <span class="field__unit">cm</span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label class="field__label" for="base-height-input">底座高度</label>
+                  <div class="field__control">
+                    <input id="base-height-input" class="field__input dim-input" data-dim="baseHeight" type="number" value="2" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
+                    <span class="field__unit">cm</span>
+                  </div>
+                </div>
+              </div>
+
+              <p class="detail-sub">框架</p>
+              <div class="detail-fields">
+                <div class="field">
+                  <label class="field__label" for="tube-diameter-input">圆管粗细</label>
+                  <div class="field__control">
+                    <input id="tube-diameter-input" class="field__input dim-input" data-dim="tubeDiameter" type="number" value="3.3" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
+                    <span class="field__unit">cm</span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label class="field__label" for="post-inset-input">立柱内缩</label>
+                  <div class="field__control">
+                    <input id="post-inset-input" class="field__input dim-input" data-dim="postInset" type="number" value="10" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
+                    <span class="field__unit">cm</span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label class="field__label" for="arc-radius-input">圆弧半径</label>
+                  <div class="field__control">
+                    <input id="arc-radius-input" class="field__input dim-input" data-dim="arcRadius" type="number" value="15" min="0.1" max="500" step="0.1" inputmode="decimal" autocomplete="off" />
+                    <span class="field__unit">cm</span>
+                  </div>
+                </div>
+              </div>
+            </div>
           </section>
 
           <!-- 组 2：颜色配置 -->
@@ -176,9 +271,8 @@
 
   <script>
     // 白屏兜底：12 秒后场景仍未启动时，给出明确原因和解决办法，而不是让用户面对一片空白
-    // （常见原因：静态预览 / 直接双击打开了 index.html 且 CDN 不可达、断网、GLB 路径不对、浏览器不支持 WebGL）
     setTimeout(function () {
-      if (window.__SCENE_READY__) return; // main.js 首帧渲染成功后会把该标记设为 true
+      if (window.__SCENE_READY__) return;
       var tip = document.getElementById('boot-tip');
       if (!tip) return;
       tip.innerHTML =
