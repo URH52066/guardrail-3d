@@ -3,8 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>护栏 3D 预览</title>
+  <title>护栏花箱 · 3D 定制预览</title>
   <link rel="icon" href="data:," /> <!-- 空 favicon，避免浏览器请求 favicon.ico 产生 404 -->
+  <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
   <link rel="stylesheet" href="./src/style.css" />
 
   <!--
@@ -25,75 +26,156 @@
 </head>
 <body>
   <div id="app">
-    <!-- 3D 画布区域：占满除右侧面板外的所有空间 -->
-    <div id="viewer">
-      <!-- 首屏提示：加载中显示转圈，超时未启动则变成文字指引（杜绝白屏） -->
-      <div id="boot-tip" class="boot-tip">
-        <div class="boot-tip__spinner"></div>
-        <p>正在加载 3D 场景…</p>
+    <!-- ========== 页面顶部：产品标题 + 一行简介 ========== -->
+    <header class="topbar">
+      <div class="topbar__inner">
+        <div class="brand">
+          <span class="brand__mark" aria-hidden="true"></span>
+          <div class="brand__text">
+            <h1 class="brand__title">护栏花箱 · 3D 定制预览</h1>
+            <p class="brand__desc">自由调整长宽高、边框配色与表面工艺，实时查看产品效果</p>
+          </div>
+        </div>
+        <span class="topbar__badge">实时渲染</span>
       </div>
+    </header>
+
+    <!-- ========== 主体：左 3D 画布 + 右控制面板 ========== -->
+    <div class="workspace">
+      <!-- 3D 画布区域：占满除右侧面板外的所有空间 -->
+      <div id="viewer">
+        <!-- 加载中提示：模型首帧渲染成功后自动移除；超时未启动则给出文字指引（杜绝白屏） -->
+        <div id="boot-tip" class="boot-tip" role="status" aria-live="polite">
+          <div class="boot-tip__spinner" aria-hidden="true"></div>
+          <p class="boot-tip__text">加载中，请稍候</p>
+        </div>
+      </div>
+
+      <!-- 右侧控制面板：桌面固定 240px，手机端自动移到底部并占满宽度 -->
+      <aside id="panel" aria-label="产品参数配置面板">
+        <div class="panel__body">
+          <!-- 组 1：尺寸参数（独立调整 + 等比例开关） -->
+          <section class="group" aria-labelledby="group-size">
+            <div class="group__head">
+              <h2 class="group__title" id="group-size">尺寸参数</h2>
+              <label class="switch" title="开启后修改任意一项，三轴同步等比例缩放">
+                <input type="checkbox" id="uniform-toggle" />
+                <span class="switch__track" aria-hidden="true"><span class="switch__thumb"></span></span>
+                <span class="switch__label">等比例</span>
+              </label>
+            </div>
+            <p class="hint">关闭：只改所填那一项；开启：三轴等比缩放</p>
+
+            <div class="fields" id="dimension-fields">
+              <div class="field" data-dim="length">
+                <label class="field__label" for="length-input">长度</label>
+                <div class="field__control">
+                  <input id="length-input" class="field__input" type="number" value="120" min="20" max="800" step="1" inputmode="decimal" autocomplete="off" />
+                  <span class="field__unit">cm</span>
+                </div>
+              </div>
+              <div class="field" data-dim="width">
+                <label class="field__label" for="width-input">宽度</label>
+                <div class="field__control">
+                  <input id="width-input" class="field__input" type="number" value="25" min="4" max="400" step="1" inputmode="decimal" autocomplete="off" />
+                  <span class="field__unit">cm</span>
+                </div>
+              </div>
+              <div class="field" data-dim="height">
+                <label class="field__label" for="height-input">高度</label>
+                <div class="field__control">
+                  <input id="height-input" class="field__input" type="number" value="80" min="10" max="600" step="1" inputmode="decimal" autocomplete="off" />
+                  <span class="field__unit">cm</span>
+                </div>
+              </div>
+            </div>
+
+            <p class="ratio" aria-live="polite">
+              <span class="ratio__label">当前比例</span>
+              <span class="ratio__value" id="ratio-value">长×1.00 宽×1.00 高×1.00</span>
+            </p>
+          </section>
+
+          <!-- 组 2：颜色配置 -->
+          <section class="group" aria-labelledby="group-color">
+            <h2 class="group__title" id="group-color">边框颜色</h2>
+            <div class="colors" id="color-options" role="group" aria-label="边框预设颜色">
+              <button type="button" class="color-btn is-active" data-color="#1a1a1a" aria-pressed="true">
+                <span class="color-btn__swatch" style="--swatch: #1a1a1a"></span>
+                <span class="color-btn__name">黑色</span>
+                <span class="color-btn__check" aria-hidden="true">✓</span>
+              </button>
+              <button type="button" class="color-btn" data-color="#ffffff" aria-pressed="false">
+                <span class="color-btn__swatch" style="--swatch: #ffffff"></span>
+                <span class="color-btn__name">白色</span>
+                <span class="color-btn__check" aria-hidden="true">✓</span>
+              </button>
+              <button type="button" class="color-btn" data-color="#d4af37" aria-pressed="false">
+                <span class="color-btn__swatch" style="--swatch: #d4af37"></span>
+                <span class="color-btn__name">金色</span>
+                <span class="color-btn__check" aria-hidden="true">✓</span>
+              </button>
+            </div>
+
+            <div class="pick-row">
+              <label class="field__label" for="frame-color-input">自定义边框</label>
+              <div class="pick-row__control">
+                <input type="color" id="frame-color-input" class="color-picker" value="#1a1a1a" aria-label="自定义边框颜色" />
+                <span class="pick-row__hex" id="frame-color-hex">#1A1A1A</span>
+              </div>
+            </div>
+
+            <div class="pick-row">
+              <label class="field__label" for="body-color-input">面板颜色</label>
+              <div class="pick-row__control">
+                <input type="color" id="body-color-input" class="color-picker" value="#e3ded3" aria-label="中间板颜色" />
+                <span class="pick-row__hex" id="body-color-hex">#E3DED3</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- 组 3：表面工艺（边框材质） -->
+          <section class="group" aria-labelledby="group-finish">
+            <h2 class="group__title" id="group-finish">边框工艺</h2>
+            <div class="slider-row">
+              <div class="slider-row__head">
+                <label for="metalness-input">金属度</label>
+                <output id="metalness-value" for="metalness-input">0%</output>
+              </div>
+              <input id="metalness-input" class="range" type="range" min="0" max="100" step="1" value="0" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-row__head">
+                <label for="roughness-input">粗糙度</label>
+                <output id="roughness-value" for="roughness-input">55%</output>
+              </div>
+              <input id="roughness-input" class="range" type="range" min="0" max="100" step="1" value="55" />
+            </div>
+          </section>
+
+          <!-- 组 4：展示角度 -->
+          <section class="group" aria-labelledby="group-angle">
+            <h2 class="group__title" id="group-angle">展示角度</h2>
+            <div class="slider-row">
+              <div class="slider-row__head">
+                <label for="rotation-input">水平旋转</label>
+                <output id="rotation-value" for="rotation-input">0°</output>
+              </div>
+              <input id="rotation-input" class="range" type="range" min="0" max="360" step="1" value="0" />
+            </div>
+          </section>
+        </div>
+
+        <!-- 重置按钮固定在面板底部，随时可一键恢复默认状态 -->
+        <footer class="panel__footer">
+          <button type="button" id="reset-btn" class="reset-btn">重置全部参数</button>
+        </footer>
+      </aside>
     </div>
-
-    <!-- 右侧控制面板：固定 240px 宽 -->
-    <aside id="panel" aria-label="护栏配置面板">
-      <header class="panel__header">
-        <h1 class="panel__title">护栏预览</h1>
-        <p class="panel__subtitle">边框颜色与长度实时调整</p>
-      </header>
-
-      <section class="group" aria-labelledby="group-color">
-        <h2 class="group__title" id="group-color">边框颜色</h2>
-        <div class="colors" id="color-options" role="group" aria-label="边框颜色">
-          <button type="button" class="color-btn is-active" data-color="#1a1a1a" aria-pressed="true">
-            <span class="color-btn__swatch" style="--swatch: #1a1a1a"></span>
-            <span>黑色</span>
-            <span class="color-btn__check" aria-hidden="true">✓</span>
-          </button>
-          <button type="button" class="color-btn" data-color="#ffffff" aria-pressed="false">
-            <span class="color-btn__swatch" style="--swatch: #ffffff"></span>
-            <span>白色</span>
-            <span class="color-btn__check" aria-hidden="true">✓</span>
-          </button>
-          <button type="button" class="color-btn" data-color="#d4af37" aria-pressed="false">
-            <span class="color-btn__swatch" style="--swatch: #d4af37"></span>
-            <span>金色</span>
-            <span class="color-btn__check" aria-hidden="true">✓</span>
-          </button>
-        </div>
-      </section>
-
-      <section class="group" aria-labelledby="group-length">
-        <h2 class="group__title" id="group-length">长度</h2>
-        <div class="length">
-          <input
-            id="length-input"
-            class="length__input"
-            type="number"
-            value="120"
-            min="20"
-            max="800"
-            step="1"
-            inputmode="decimal"
-            autocomplete="off"
-            aria-describedby="length-hint"
-          />
-          <span class="length__unit">cm</span>
-        </div>
-        <p class="hint" id="length-hint">默认 120 cm，可输入 20–800 cm</p>
-        <p class="ratio">
-          <span>缩放比例</span>
-          <span class="ratio__value" id="ratio-value">×1.00</span>
-        </p>
-      </section>
-
-      <footer class="panel__footer">
-        <button type="button" id="reset-btn" class="reset-btn">重置</button>
-      </footer>
-    </aside>
   </div>
 
   <script>
-    // 白屏兜底：8 秒后场景仍未启动时，给出明确原因和解决办法，而不是让用户面对一片空白
+    // 白屏兜底：12 秒后场景仍未启动时，给出明确原因和解决办法，而不是让用户面对一片空白
     // （常见原因：静态预览 / 直接双击打开了 index.html 且 CDN 不可达、断网、GLB 路径不对、浏览器不支持 WebGL）
     setTimeout(function () {
       if (window.__SCENE_READY__) return; // main.js 首帧渲染成功后会把该标记设为 true
@@ -103,7 +185,7 @@
         '<p><strong>3D 场景还没有启动</strong></p>' +
         '<p>请在项目根目录执行 <code>npm run dev</code>，然后访问 <code>http://localhost:5173</code>。</p>' +
         '<p>如果已经通过网址打开，请检查网络（静态打开时需要从 CDN 加载 three.js）、<code>models/护栏.glb</code> 是否存在，或换用支持 WebGL 的浏览器。</p>';
-    }, 8000);
+    }, 12000);
   </script>
 
   <!-- 用相对路径 ./src/main.js：Vite 能正常处理，静态预览时也能按相对路径找到文件 -->

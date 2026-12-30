@@ -1,11 +1,13 @@
 // ============================================================
-// 护栏 3D 预览（Vite + Three.js）
+// 护栏花箱 · 3D 定制预览（Vite + Three.js + Draco）
 // 功能：
-//   1. 用 DRACOLoader 加载 Draco 压缩的 models/护栏.glb（1.2m 长），居中放置，轨道控制器对准模型中心
-//   2. 右侧面板：黑色 / 白色 / 金色 切换 box_frame 材质颜色
-//   3. 长度输入框（cm）：整体等比例缩放，比例 = 输入值 / 120
-//   4. 重置按钮：恢复默认颜色(#1a1a1a)与默认长度(120cm)
-// 单位约定：1 个 Three.js 单位 = 1 米
+//   1. DRACOLoader 加载 Draco 压缩的 models/护栏.glb，轨道控制器对准模型中心
+//   2. 尺寸参数：长度 / 宽度 / 高度（cm）各自独立修改，只改变对应轴，不拉伸其它轴
+//   3. 「等比例」开关：开启后，修改任意一项都会三轴同步等比缩放
+//   4. 颜色：黑 / 白 / 金预设 + 自定义边框色 + 中间板颜色
+//   5. 边框工艺：金属度、粗糙度；展示角度：水平旋转
+//   6. 重置：一键恢复全部默认参数与默认视角
+// 单位约定：1 个 Three.js 单位 = 1 米；模型坐标 X=长度、Y=高度、Z=宽度
 // ============================================================
 
 import * as THREE from 'three';
@@ -19,11 +21,24 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 // 用相对模块地址定位模型：Vite 开发/构建、静态预览三种方式都能找到 models/护栏.glb
 const MODEL_URL = new URL('../models/护栏.glb', import.meta.url).href;
 
-const FRAME_MATERIAL_NAME = 'box_frame';   // 需要变色的材质名（与 Blender 里完全一致）
+const FRAME_MATERIAL_NAME = 'box_frame';   // 边框材质名（与 Blender 里完全一致）
+const BODY_MATERIAL_NAME = 'box_body';     // 中间板材质名
 const DEFAULT_FRAME_COLOR = '#1a1a1a';     // 默认边框色：黑色
-const DEFAULT_LENGTH_CM = 120;             // 默认长度 120cm（对应模型原始 1.2m）
-const MIN_LENGTH_CM = 20;                  // 允许输入的最小长度
-const MAX_LENGTH_CM = 800;                 // 允许输入的最大长度（防止镜头远裁剪面不够）
+const DEFAULT_BODY_COLOR = '#e3ded3';      // 默认中间板色：暖米白
+const DEFAULT_METALNESS = 0;               // 0 ~ 1
+const DEFAULT_ROUGHNESS = 0.55;            // 0 ~ 1
+const DEFAULT_ROTATION_DEG = 0;            // 绕 Y 轴水平旋转角度
+
+// 模型原始尺寸（标称 cm）：1.2m 长 × 0.25m 宽 × 0.80089m 高
+// 用标称值 80cm 作为高度基准，输入 80 时 scaleY = 1（模型实际 80.089cm，误差 0.1%）
+const BASE_CM = { length: 120, width: 25, height: 80 };
+// 各参数允许范围（等比模式下会同时受这三项约束，保证三个输入框都不越界）
+const LIMITS_CM = {
+  length: [20, 800],
+  width: [4, 400],
+  height: [10, 600]
+};
+const DIM_KEYS = ['length', 'width', 'height'];
 
 const FOV = 45;                            // 相机垂直视野角
 const FIT_MARGIN = 1.18;                   // 取景余量：物体四周留约 18% 空白
@@ -34,12 +49,27 @@ const VIEW_DIR = new THREE.Vector3(1, 0.62, 1.15).normalize(); // 初始观察�
 // ------------------------------------------------------------
 // 1. DOM 引用
 // ------------------------------------------------------------
-const viewer = document.getElementById('viewer');           // 3D 画布容器
-const bootTip = document.getElementById('boot-tip');        // 加载 / 报错提示层
-const colorOptions = document.getElementById('color-options'); // 颜色按钮组
-const lengthInput = document.getElementById('length-input');   // 长度输入框
-const ratioValue = document.getElementById('ratio-value');     // 缩放比例读数
-const resetBtn = document.getElementById('reset-btn');         // 重置按钮
+const viewer = document.getElementById('viewer');                 // 3D 画布容器
+const bootTip = document.getElementById('boot-tip');              // 加载中提示层
+const uniformToggle = document.getElementById('uniform-toggle');  // 等比例缩放开关
+const dimInputs = {
+  length: document.getElementById('length-input'),
+  width: document.getElementById('width-input'),
+  height: document.getElementById('height-input')
+};
+const ratioValue = document.getElementById('ratio-value');        // 比例读数
+const colorOptions = document.getElementById('color-options');    // 预设颜色按钮组
+const frameColorInput = document.getElementById('frame-color-input');
+const frameColorHex = document.getElementById('frame-color-hex');
+const bodyColorInput = document.getElementById('body-color-input');
+const bodyColorHex = document.getElementById('body-color-hex');
+const metalnessInput = document.getElementById('metalness-input');
+const metalnessValue = document.getElementById('metalness-value');
+const roughnessInput = document.getElementById('roughness-input');
+const roughnessValue = document.getElementById('roughness-value');
+const rotationInput = document.getElementById('rotation-input');
+const rotationValue = document.getElementById('rotation-value');
+const resetBtn = document.getElementById('reset-btn');
 
 // ------------------------------------------------------------
 // 2. 场景 / 相机 / 渲染器 / 控制器
@@ -84,16 +114,24 @@ scene.add(fillLight);
 // 4. 状态
 // ------------------------------------------------------------
 const state = {
-  frameColor: DEFAULT_FRAME_COLOR, // 当前边框颜色
-  lengthCm: DEFAULT_LENGTH_CM      // 当前长度（cm）
+  lengthCm: BASE_CM.length,
+  widthCm: BASE_CM.width,
+  heightCm: BASE_CM.height,
+  uniform: false,                  // 默认关闭：各尺寸独立调整
+  frameColor: DEFAULT_FRAME_COLOR,
+  bodyColor: DEFAULT_BODY_COLOR,
+  metalness: DEFAULT_METALNESS,
+  roughness: DEFAULT_ROUGHNESS,
+  rotationDeg: DEFAULT_ROTATION_DEG
 };
 
 let model = null;          // GLB 根节点
-let frameMaterials = [];   // 模型里所有名为 box_frame 的材质引用（本模型为 1 个）
+let frameMaterials = [];   // 模型里所有名为 box_frame 的材质引用
+let bodyMaterials = [];    // 模型里所有名为 box_body 的材质引用
 let firstFrameRendered = false;
 
 // ------------------------------------------------------------
-// 5. 相机取景：always 对准模型中心，并保证模型完整入镜
+// 5. 相机取景：始终对准模型中心，并保证模型完整入镜
 // ------------------------------------------------------------
 const _box = new THREE.Box3();
 const _sphere = new THREE.Sphere();
@@ -102,7 +140,7 @@ const _dir = new THREE.Vector3();
 function fitCameraToModel() {
   if (!model) return;
 
-  // 用当前（已缩放的）模型世界包围盒求中心与包围球半径
+  // 用当前（已缩放/旋转的）模型世界包围盒求中心与包围球半径
   _box.setFromObject(model);
   _box.getBoundingSphere(_sphere);
   const center = _sphere.center;
@@ -118,7 +156,7 @@ function fitCameraToModel() {
   if (_dir.lengthSq() < 1e-8) _dir.copy(VIEW_DIR);
   _dir.normalize();
 
-  // 轨道控制器目标点 = 模型中心（模型缩放后中心高度会变，这里每次都重新对准）
+  // 轨道控制器目标点 = 模型中心（模型尺寸变化后中心高度会变，这里每次都重新对准）
   controls.target.copy(center);
   camera.position.copy(center).addScaledVector(_dir, distance);
   camera.lookAt(center);
@@ -130,12 +168,119 @@ function fitCameraToModel() {
 }
 
 // ------------------------------------------------------------
-// 6. 边框颜色切换
+// 6. 核心：把状态应用到模型（独立轴缩放 / 等比例缩放 / 旋转）
+// ------------------------------------------------------------
+function round2(n) {
+  return Math.round(n * 100) / 100;
+}
+
+function axisScale(key) {
+  return state[key + 'Cm'] / BASE_CM[key];
+}
+
+function applyModelState() {
+  if (model) {
+    if (state.uniform) {
+      // 等比例：三轴使用同一个缩放系数，由长度换算（等比模式下三项始终同步）
+      const s = axisScale('length');
+      model.scale.setScalar(s);
+    } else {
+      // 独立调整：X=长度、Y=高度、Z=宽度，改哪一项就只变哪一轴
+      model.scale.set(axisScale('length'), axisScale('height'), axisScale('width'));
+    }
+    model.rotation.y = THREE.MathUtils.degToRad(state.rotationDeg);
+    fitCameraToModel();
+  }
+
+  if (state.uniform) {
+    ratioValue.textContent = '等比 ×' + axisScale('length').toFixed(2);
+  } else {
+    ratioValue.textContent =
+      `长×${axisScale('length').toFixed(2)} 宽×${axisScale('width').toFixed(2)} 高×${axisScale('height').toFixed(2)}`;
+  }
+}
+
+// 设置某一项尺寸：非等比只改自身；等比则反算统一系数并同步另外两项输入框
+function setDimension(key, value) {
+  if (state.uniform) {
+    let s = value / BASE_CM[key];
+    // 同时满足三轴输入范围，避免等比时某一项超出自己的上限/下限
+    for (const k of DIM_KEYS) {
+      const [min, max] = LIMITS_CM[k];
+      s = Math.min(max / BASE_CM[k], Math.max(min / BASE_CM[k], s));
+    }
+    for (const k of DIM_KEYS) {
+      state[k + 'Cm'] = round2(BASE_CM[k] * s);
+      dimInputs[k].value = String(state[k + 'Cm']);
+      dimInputs[k].classList.remove('is-invalid');
+    }
+  } else {
+    state[key + 'Cm'] = value;
+  }
+  applyModelState();
+}
+
+// 给每个尺寸输入框绑定「输入中即时生效 + 失焦规范化」逻辑
+for (const key of DIM_KEYS) {
+  const input = dimInputs[key];
+  const [min, max] = LIMITS_CM[key];
+
+  input.addEventListener('input', () => {
+    const raw = input.value.trim();
+    if (raw === '') {
+      input.classList.remove('is-invalid'); // 清空时不改模型，等失焦恢复默认
+      return;
+    }
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return;
+    if (n < min || n > max) {
+      input.classList.add('is-invalid');    // 越界只标红，避免打字中途模型乱跳
+      return;
+    }
+    input.classList.remove('is-invalid');
+    setDimension(key, n);
+  });
+
+  function commit() {
+    let n = Number(input.value);
+    if (input.value.trim() === '' || !Number.isFinite(n)) n = BASE_CM[key];
+    n = Math.min(max, Math.max(min, n));
+    input.value = String(round2(n));
+    input.classList.remove('is-invalid');
+    setDimension(key, n);
+  }
+
+  input.addEventListener('change', commit);
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      commit();
+      input.blur();
+    }
+  });
+}
+
+// 等比例开关：开启时以当前长度为基准补齐宽高；关闭时保持当前三个尺寸不变
+uniformToggle.addEventListener('change', () => {
+  state.uniform = uniformToggle.checked;
+  if (state.uniform) {
+    setDimension('length', state.lengthCm);
+  } else {
+    applyModelState();
+  }
+});
+
+// ------------------------------------------------------------
+// 7. 颜色与材质工艺
 // ------------------------------------------------------------
 function applyFrameColor(hex) {
   state.frameColor = hex;
-  // 直接改材质颜色的 RGB，GPU 下一帧就生效，无需重建材质/重新编译着色器 -> 连续快速点击也不卡
+  // 直接改材质颜色的 RGB，GPU 下一帧就生效，无需重建材质/重新编译着色器
   for (const mat of frameMaterials) mat.color.set(hex);
+}
+
+function applyBodyColor(hex) {
+  state.bodyColor = hex;
+  for (const mat of bodyMaterials) mat.color.set(hex);
 }
 
 function setActiveColorButton(hex) {
@@ -147,117 +292,135 @@ function setActiveColorButton(hex) {
   }
 }
 
-// 事件委托：只在按钮组上绑一个监听，点击按钮或其内部文字/色块都能命中
+function syncFrameColorUI(hex) {
+  frameColorInput.value = hex;
+  frameColorHex.textContent = hex.toUpperCase();
+  setActiveColorButton(hex);
+}
+
+// 预设按钮（事件委托：点击按钮或其内部色块/文字都能命中）
 colorOptions.addEventListener('click', (event) => {
   const btn = event.target.closest('.color-btn');
   if (!btn) return;
   const hex = btn.dataset.color;
   applyFrameColor(hex);
-  setActiveColorButton(hex);
+  syncFrameColorUI(hex);
 });
 
-// ------------------------------------------------------------
-// 7. 长度缩放：比例 = 输入值 / 120，三轴同一比例 -> 不会拉伸变形
-// ------------------------------------------------------------
-function clampLength(cm) {
-  return Math.min(MAX_LENGTH_CM, Math.max(MIN_LENGTH_CM, cm));
+frameColorInput.addEventListener('input', () => {
+  const hex = frameColorInput.value.toLowerCase();
+  applyFrameColor(hex);
+  syncFrameColorUI(hex);
+});
+
+bodyColorInput.addEventListener('input', () => {
+  const hex = bodyColorInput.value.toLowerCase();
+  applyBodyColor(hex);
+  bodyColorHex.textContent = hex.toUpperCase();
+});
+
+function applyFinish() {
+  for (const mat of frameMaterials) {
+    mat.metalness = state.metalness;
+    mat.roughness = state.roughness;
+  }
 }
 
-function applyLength(cm) {
-  const scale = cm / DEFAULT_LENGTH_CM; // 120cm -> 1；50cm -> 0.4167；200cm -> 1.6667
-  state.lengthCm = cm;
+metalnessInput.addEventListener('input', () => {
+  state.metalness = Number(metalnessInput.value) / 100;
+  metalnessValue.textContent = metalnessInput.value + '%';
+  applyFinish();
+});
 
+roughnessInput.addEventListener('input', () => {
+  state.roughness = Number(roughnessInput.value) / 100;
+  roughnessValue.textContent = roughnessInput.value + '%';
+  applyFinish();
+});
+
+rotationInput.addEventListener('input', () => {
+  state.rotationDeg = Number(rotationInput.value);
+  rotationValue.textContent = state.rotationDeg + '°';
   if (model) {
-    model.scale.setScalar(scale); // x/y/z 用同一个比例，保证等比例缩放
-    fitCameraToModel();           // 模型变大变小后重新取景，目标点仍对准模型中心
-  }
-
-  ratioValue.textContent = '×' + scale.toFixed(2); // 实时显示当前缩放比例
-}
-
-// 输入过程中：合法值(20–800)立即生效；空值/超范围只标红提示、不改模型，避免打字中途模型乱跳
-lengthInput.addEventListener('input', () => {
-  const raw = lengthInput.value.trim();
-  if (raw === '') {
-    lengthInput.classList.remove('is-invalid');
-    return;
-  }
-  const n = Number(raw);
-  if (!Number.isFinite(n)) return;
-
-  if (n < MIN_LENGTH_CM || n > MAX_LENGTH_CM) {
-    lengthInput.classList.add('is-invalid');
-    return;
-  }
-  lengthInput.classList.remove('is-invalid');
-  applyLength(n);
-});
-
-// 失焦 / 回车 / 点上下箭头后：把非法值规范化（空 -> 120，超范围 -> 夹到 20 或 800）
-function commitLengthInput() {
-  let n = Number(lengthInput.value);
-  if (lengthInput.value.trim() === '' || !Number.isFinite(n)) n = DEFAULT_LENGTH_CM;
-  n = clampLength(n);
-  lengthInput.value = String(Math.round(n * 100) / 100);
-  lengthInput.classList.remove('is-invalid');
-  applyLength(n);
-}
-
-lengthInput.addEventListener('change', commitLengthInput);
-lengthInput.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter') {
-    commitLengthInput();
-    lengthInput.blur();
+    model.rotation.y = THREE.MathUtils.degToRad(state.rotationDeg);
+    fitCameraToModel();
   }
 });
 
 // ------------------------------------------------------------
-// 8. 重置：恢复默认颜色 + 默认长度 + 默认按钮态 + 默认取景
+// 8. 重置：恢复全部默认参数、默认颜色、默认视角
 // ------------------------------------------------------------
 function resetAll() {
-  lengthInput.value = String(DEFAULT_LENGTH_CM);
-  lengthInput.classList.remove('is-invalid');
+  state.uniform = false;
+  uniformToggle.checked = false;
+  for (const key of DIM_KEYS) {
+    state[key + 'Cm'] = BASE_CM[key];
+    dimInputs[key].value = String(BASE_CM[key]);
+    dimInputs[key].classList.remove('is-invalid');
+  }
+
+  state.frameColor = DEFAULT_FRAME_COLOR;
+  state.bodyColor = DEFAULT_BODY_COLOR;
   applyFrameColor(DEFAULT_FRAME_COLOR);
-  setActiveColorButton(DEFAULT_FRAME_COLOR);
-  applyLength(DEFAULT_LENGTH_CM);
+  syncFrameColorUI(DEFAULT_FRAME_COLOR);
+  bodyColorInput.value = DEFAULT_BODY_COLOR;
+  bodyColorHex.textContent = DEFAULT_BODY_COLOR.toUpperCase();
+  applyBodyColor(DEFAULT_BODY_COLOR);
+
+  state.metalness = DEFAULT_METALNESS;
+  state.roughness = DEFAULT_ROUGHNESS;
+  metalnessInput.value = String(Math.round(DEFAULT_METALNESS * 100));
+  metalnessValue.textContent = Math.round(DEFAULT_METALNESS * 100) + '%';
+  roughnessInput.value = String(Math.round(DEFAULT_ROUGHNESS * 100));
+  roughnessValue.textContent = Math.round(DEFAULT_ROUGHNESS * 100) + '%';
+  applyFinish();
+
+  state.rotationDeg = DEFAULT_ROTATION_DEG;
+  rotationInput.value = String(DEFAULT_ROTATION_DEG);
+  rotationValue.textContent = DEFAULT_ROTATION_DEG + '°';
+
+  // 把观察方向拨回初始方向，再由 applyModelState 重算默认取景距离
+  camera.position.copy(controls.target).addScaledVector(VIEW_DIR, 10);
+  applyModelState();
 }
 
 resetBtn.addEventListener('click', resetAll);
 
 // ------------------------------------------------------------
-// 9. 加载 GLB 模型
+// 9. 加载 GLB 模型（Draco 解码器在项目根目录 draco/，不依赖外网 CDN）
 // ------------------------------------------------------------
-// Draco 解码器放在项目根目录 draco/（来自 node_modules/three/examples/jsm/libs/draco/），
-// 使用相对页面地址 ./draco/：Vite dev、静态预览、打包后的 dist 都能找到，不依赖外网 CDN。
 const dracoLoader = new DRACOLoader();
 dracoLoader.setDecoderPath('./draco/');
-dracoLoader.setDecoderConfig({ type: 'wasm' }); // 优先 WASM，加载失败时 DRACOLoader 会自动回退 JS 解码器
+dracoLoader.setDecoderConfig({ type: 'wasm' });
 
 const loader = new GLTFLoader();
-loader.setDRACOLoader(dracoLoader); // 让 GLTFLoader 自动解码带 KHR_draco_mesh_compression 的 GLB
+loader.setDRACOLoader(dracoLoader);
 loader.load(
   MODEL_URL,
   (gltf) => {
     model = gltf.scene;
     model.position.set(0, 0, 0); // 模型原点已在底部中心（底面贴地），直接放在世界原点
 
-    // 找出所有名为 box_frame 的材质（GLB 里按材质拆成两个图元，遍历所有 Mesh 最稳妥）
+    // 按材质名收集引用（GLB 里按材质拆成两个图元，遍历所有 Mesh 最稳妥）
     model.traverse((obj) => {
       if (!obj.isMesh) return;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const mat of mats) {
-        if (mat && mat.name === FRAME_MATERIAL_NAME) frameMaterials.push(mat);
+        if (!mat) continue;
+        if (mat.name === FRAME_MATERIAL_NAME) frameMaterials.push(mat);
+        if (mat.name === BODY_MATERIAL_NAME) bodyMaterials.push(mat);
       }
     });
-    if (frameMaterials.length === 0) {
-      console.warn('[护栏] 模型里没有找到材质 ' + FRAME_MATERIAL_NAME);
-    }
+    if (frameMaterials.length === 0) console.warn('[护栏] 未找到材质 ' + FRAME_MATERIAL_NAME);
+    if (bodyMaterials.length === 0) console.warn('[护栏] 未找到材质 ' + BODY_MATERIAL_NAME);
 
     scene.add(model);
 
-    // 初始状态：黑色边框 + 120cm（比例 1），并把相机/控制器对准模型中心
+    // 初始状态：黑色边框 + 米白面板 + 120×25×80cm + 默认工艺
     applyFrameColor(state.frameColor);
-    applyLength(state.lengthCm);
+    applyBodyColor(state.bodyColor);
+    applyFinish();
+    applyModelState();
   },
   undefined,
   (err) => {
@@ -276,7 +439,7 @@ function showBootError(html) {
 }
 
 // ------------------------------------------------------------
-// 10. 渲染循环
+// 10. 渲染循环：首帧成功后撤掉「加载中，请稍候」
 // ------------------------------------------------------------
 renderer.setAnimationLoop(() => {
   controls.update();             // 阻尼惯性需要每帧更新
@@ -284,14 +447,13 @@ renderer.setAnimationLoop(() => {
 
   if (!firstFrameRendered && model) {
     firstFrameRendered = true;
-    // 模型就绪并成功渲染第一帧：撤掉加载提示层，并通知页面兜底逻辑不用再报错
     window.__SCENE_READY__ = true;
     if (bootTip) bootTip.remove();
   }
 });
 
 // ------------------------------------------------------------
-// 11. 自适应：3D 区域尺寸变化（窗口缩放 / 面板挤压 / 手机转屏）时同步画布与相机
+// 11. 自适应：3D 区域尺寸变化（窗口缩放 / 手机转屏 / 面板换位）时同步画布与相机
 // ------------------------------------------------------------
 function handleResize() {
   const w = viewer.clientWidth;
@@ -311,7 +473,7 @@ new ResizeObserver(handleResize).observe(viewer);
 window.addEventListener('resize', handleResize);
 
 // ------------------------------------------------------------
-// 12. 验收/调试钩子（控制台里可执行 __guardrailDebug.getState() 查看当前状态）
+// 12. 验收/调试钩子（控制台执行 __guardrailDebug.getState() 查看当前状态）
 // ------------------------------------------------------------
 window.__guardrailDebug = {
   getState() {
@@ -328,16 +490,24 @@ window.__guardrailDebug = {
       ready: !!model,
       draco: true,
       decoderPath: './draco/',
+      uniform: state.uniform,
       lengthCm: state.lengthCm,
+      widthCm: state.widthCm,
+      heightCm: state.heightCm,
       frameColor: frameMaterials[0] ? '#' + frameMaterials[0].color.getHexString() : null,
-      frameMaterialCount: frameMaterials.length,
-      materialNames: [...materialNames],
+      bodyColor: bodyMaterials[0] ? '#' + bodyMaterials[0].color.getHexString() : null,
+      metalness: frameMaterials[0] ? frameMaterials[0].metalness : null,
+      roughness: frameMaterials[0] ? frameMaterials[0].roughness : null,
+      rotationDeg: state.rotationDeg,
+      scaleVec: model ? model.scale.toArray() : null,
       scale: model ? model.scale.x : null,
+      ratioText: ratioValue.textContent,
+      materialNames: [...materialNames],
       bbox: box ? { min: box.min.toArray(), max: box.max.toArray(), size: size.toArray() } : null,
       target: controls.target.toArray(),
       cameraDistance: camera.position.distanceTo(controls.target),
       activeButton: colorOptions.querySelector('.color-btn.is-active')?.textContent.trim() ?? null,
-      inputValue: lengthInput.value
+      loadingVisible: !!document.getElementById('boot-tip')
     };
   }
 };
