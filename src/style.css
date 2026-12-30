@@ -888,6 +888,124 @@ body {
   box-shadow: 0 0 0 2px rgba(31, 41, 55, 0.1);
 }
 
+/* 本机字体读取按钮（参考图：下划线链接风格，右对齐） */
+.local-font-btn {
+  align-self: flex-end;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--bronze);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.local-font-btn:hover {
+  text-decoration: underline;
+}
+
+.local-font-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* ---------- RAL 色卡：搜索 / 导入 / 色号网格 ---------- */
+.ral-toolbar {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.ral-search {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: #ffffff;
+  color: var(--ink-3);
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.ral-search:focus {
+  outline: none;
+  border-color: var(--bronze);
+  box-shadow: 0 0 0 2px rgba(180, 115, 58, 0.14);
+}
+
+.ral-import {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: #ffffff;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ral-import:hover {
+  border-color: var(--bronze);
+  background: var(--bronze-soft);
+}
+
+.ral-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.ral-swatch {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #ffffff;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ral-swatch:hover {
+  border-color: var(--bronze);
+}
+
+.ral-swatch.is-active {
+  border-color: var(--bronze);
+  box-shadow: 0 0 0 1px var(--bronze);
+}
+
+.ral-swatch__chip {
+  display: block;
+  width: 100%;
+  height: 26px;
+  border-radius: 2px;
+  background: var(--chip);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.ral-swatch__code {
+  font-size: 10px;
+  line-height: 1.2;
+  text-align: center;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
 .brand-weight {
   display: flex;
   align-items: center;
@@ -1154,6 +1272,30 @@ body {
   .tab {
     height: 42px;
     font-size: 15px;
+  }
+
+  .ral-search,
+  .ral-import {
+    height: 42px;
+    font-size: 14px;
+  }
+
+  .ral-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    max-height: 220px;
+  }
+
+  .ral-swatch__chip {
+    height: 34px;
+  }
+
+  .ral-swatch__code {
+    font-size: 11px;
+  }
+
+  .local-font-btn {
+    font-size: 13px;
+    padding: 6px 0;
   }
 
   .chips button {

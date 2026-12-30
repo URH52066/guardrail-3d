@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { RAL_COLORS } from './ral-colors.js';
 
 // ------------------------------------------------------------
 // 0. 常量配置
@@ -26,6 +27,7 @@ const DEFAULT_FRAME_COLOR = '#1a1a1a';
 const DEFAULT_BODY_COLOR = '#e3ded3';
 const DEFAULT_METALNESS = 0;
 const DEFAULT_ROUGHNESS = 0.55;
+const DEFAULT_OPACITY = 1;
 const DEFAULT_ROTATION_DEG = 0;
 
 // 所有尺寸规格：最小 1 mm = 0.1 cm，最大 500 cm
@@ -96,6 +98,18 @@ const metalnessInput = document.getElementById('metalness-input');
 const metalnessValue = document.getElementById('metalness-value');
 const roughnessInput = document.getElementById('roughness-input');
 const roughnessValue = document.getElementById('roughness-value');
+const opacityInput = document.getElementById('opacity-input');
+const opacityValue = document.getElementById('opacity-value');
+const ralToggle = document.getElementById('ral-toggle');
+const ralPanel = document.getElementById('ral-panel');
+const ralGrid = document.getElementById('ral-grid');
+const ralSearch = document.getElementById('ral-search');
+const ralCount = document.getElementById('ral-count');
+const ralStatus = document.getElementById('ral-status');
+const importPaletteBtn = document.getElementById('import-palette-btn');
+const paletteFile = document.getElementById('palette-file');
+const readLocalFontsBtn = document.getElementById('read-local-fonts');
+const localFontStatus = document.getElementById('local-font-status');
 const rotationInput = document.getElementById('rotation-input');
 const rotationValue = document.getElementById('rotation-value');
 const resetBtn = document.getElementById('reset-btn');
@@ -242,6 +256,8 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(viewer.clientWidth, viewer.clientHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;                  // 开启实时阴影，让产品与地面产生真实光影
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;   // 软阴影，边缘柔和自然
 renderer.domElement.style.width = '100%';
 renderer.domElement.style.height = '100%';
 viewer.appendChild(renderer.domElement);
@@ -255,13 +271,64 @@ controls.maxPolarAngle = Math.PI / 2;
 controls.autoRotateSpeed = 2.5;
 controls.update();
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0xd4d7dc, 1.15));
-const keyLight = new THREE.DirectionalLight(0xffffff, 1.9);
-keyLight.position.set(3, 5, 4);
+// 环境光 + 主光（投射软阴影）+ 补光 + 轮廓光，构成产品级影棚布光
+scene.add(new THREE.HemisphereLight(0xffffff, 0xd4d7dc, 1.05));
+
+const keyLight = new THREE.DirectionalLight(0xfff8ee, 2.0);
+keyLight.position.set(3, 5.5, 4);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(2048, 2048);
+keyLight.shadow.camera.left = -3;
+keyLight.shadow.camera.right = 3;
+keyLight.shadow.camera.top = 3;
+keyLight.shadow.camera.bottom = -3;
+keyLight.shadow.camera.near = 0.5;
+keyLight.shadow.camera.far = 16;
+keyLight.shadow.bias = -0.0004;
+keyLight.shadow.normalBias = 0.015;
+keyLight.shadow.radius = 4;
 scene.add(keyLight);
-const fillLight = new THREE.DirectionalLight(0xffffff, 0.55);
+
+const fillLight = new THREE.DirectionalLight(0xffffff, 0.5);
 fillLight.position.set(-4, 2.5, -3);
 scene.add(fillLight);
+
+const rimLight = new THREE.DirectionalLight(0xdce6f5, 0.65); // 冷色轮廓光，勾出金属边缘
+rimLight.position.set(-2, 3, -4);
+scene.add(rimLight);
+
+// 地面接影层：只在有阴影处显色，背景仍保持 #f5f5f5
+const shadowGround = new THREE.Mesh(
+  new THREE.PlaneGeometry(30, 30),
+  new THREE.ShadowMaterial({ opacity: 0.22 })
+);
+shadowGround.rotation.x = -Math.PI / 2;
+shadowGround.position.y = -0.001;
+shadowGround.receiveShadow = true;
+scene.add(shadowGround);
+
+// 柔和接触阴影贴片：让底座落地感更扎实（径向渐变透明贴图）
+function makeContactShadow() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(128, 128, 8, 128, 128, 126);
+  g.addColorStop(0, 'rgba(35, 38, 44, 0.20)');
+  g.addColorStop(0.55, 'rgba(35, 38, 44, 0.08)');
+  g.addColorStop(1, 'rgba(35, 38, 44, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+const contactShadow = new THREE.Mesh(
+  new THREE.PlaneGeometry(1.9, 0.9),
+  new THREE.MeshBasicMaterial({ map: makeContactShadow(), transparent: true, depthWrite: false, toneMapped: false })
+);
+contactShadow.rotation.x = -Math.PI / 2;
+contactShadow.position.y = -0.002;
+scene.add(contactShadow);
 
 // ------------------------------------------------------------
 // 4. 状态
@@ -277,7 +344,9 @@ const state = {
   bodyColor: DEFAULT_BODY_COLOR,
   metalness: DEFAULT_METALNESS,
   roughness: DEFAULT_ROUGHNESS,
+  opacity: DEFAULT_OPACITY,
   rotationDeg: DEFAULT_ROTATION_DEG,
+  palette: RAL_COLORS.map((c) => ({ ...c })), // 内置 RAL 色卡 + 用户导入的色卡
   brand: { ...DEFAULT_BRAND }
 };
 
@@ -379,11 +448,16 @@ function rebuildParamGeometry() {
   const panelGeo = new THREE.BoxGeometry(panelL, panelH, panelT);
   panelGeo.translate(0, panelClearance + panelH / 2, 0);
 
-  paramGroup.add(
+  const meshes = [
     new THREE.Mesh(baseGeo, frameMaterials[0]),
     new THREE.Mesh(tubeGeo, frameMaterials[0]),
     new THREE.Mesh(panelGeo, bodyMaterials[0])
-  );
+  ];
+  for (const mesh of meshes) {
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+  }
+  paramGroup.add(...meshes);
   paramDirty = false;
 }
 
@@ -554,6 +628,57 @@ brandEnInput.addEventListener('input', () => { state.brand.en = brandEnInput.val
 brandZhInput.addEventListener('input', () => { state.brand.zh = brandZhInput.value; renderBrandTexture(); });
 brandEnFont.addEventListener('change', () => { state.brand.enFont = brandEnFont.value; renderBrandTexture(); });
 brandZhFont.addEventListener('change', () => { state.brand.zhFont = brandZhFont.value; renderBrandTexture(); });
+
+// ---------- 读取本机字体（Font Access API，需 localhost/HTTPS + 用户授权） ----------
+const CJK_FONT_KEYWORDS = /yahei|yahei|simhei|simsun|kaiti|fangsong|pingfang|noto.*(cjk|sc|tc|jp|kr)|source han|heiti|songti|dengxian|mingliu|sthei|stkaiti|stsong|微软雅黑|黑体|宋体|楷体|仿宋|苹方|思源|FZ|方正/i;
+
+readLocalFontsBtn.addEventListener('click', async () => {
+  if (!('queryLocalFonts' in window)) {
+    localFontStatus.textContent = '当前浏览器不支持读取本机字体（需 Chrome / Edge 103+，且在 localhost 或 HTTPS 下打开）；已保留系统常用字体。';
+    return;
+  }
+  readLocalFontsBtn.disabled = true;
+  localFontStatus.textContent = '正在读取本机字体…';
+  try {
+    const fonts = await window.queryLocalFonts();
+    const families = [...new Set(Array.from(fonts, (f) => f.family))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+    const cjk = families.filter((f) => CJK_FONT_KEYWORDS.test(f));
+    const fill = (select, list, current) => {
+      const web = [...select.options].filter((o) => o.dataset.web === '1').map((o) => ({ value: o.value, label: o.textContent }));
+      select.innerHTML = '';
+      for (const item of web) {
+        const o = document.createElement('option');
+        o.value = item.value;
+        o.dataset.web = '1';
+        o.textContent = item.label;
+        select.appendChild(o);
+      }
+      for (const name of list) {
+        if (web.some((w) => w.value.toLowerCase() === name.toLowerCase())) continue;
+        const o = document.createElement('option');
+        o.value = name;
+        o.textContent = name + (name.toLowerCase() === current.toLowerCase() ? '（当前使用）' : '');
+        select.appendChild(o);
+      }
+      select.value = current;
+      if (!select.value) select.selectedIndex = 0;
+    };
+    fill(brandEnFont, families, state.brand.enFont);
+    fill(brandZhFont, cjk.length ? cjk : families, state.brand.zhFont);
+    state.brand.enFont = brandEnFont.value;
+    state.brand.zhFont = brandZhFont.value;
+    renderBrandTexture();
+    localFontStatus.textContent = families.length
+      ? `已读取本机 ${families.length} 个字体（其中中文字体 ${cjk.length} 个），当前使用：${state.brand.enFont} / ${state.brand.zhFont}`
+      : '浏览器未返回本机字体列表，已保留系统常用字体；请在本地 Chrome / Edge 中打开并授权字体读取。';
+  } catch (err) {
+    localFontStatus.textContent = err && err.name === 'NotAllowedError'
+      ? '未获得字体读取权限：请在浏览器弹窗中点击「允许」后重试。'
+      : '读取本机字体失败：' + (err?.message || '浏览器限制') + '，已保留系统常用字体。';
+  } finally {
+    readLocalFontsBtn.disabled = false;
+  }
+});
 brandWeightChips.addEventListener('click', (event) => {
   const btn = event.target.closest('button[data-weight]');
   if (!btn) return;
@@ -664,13 +789,17 @@ function applyModelState() {
   updateBrandGeometry();
 
   if (model) {
+    let sx, sy, sz;
     if (state.uniform) {
-      const s = axisScale('length');
-      model.scale.setScalar(s);
+      sx = sy = sz = axisScale('length');
+      model.scale.setScalar(sx);
     } else {
-      model.scale.set(axisScale('length'), axisScale('height'), axisScale('width'));
+      sx = axisScale('length'); sy = axisScale('height'); sz = axisScale('width');
+      model.scale.set(sx, sy, sz);
     }
     model.rotation.y = THREE.MathUtils.degToRad(state.rotationDeg);
+    // 接触阴影随底座尺寸与整体缩放同步变化
+    contactShadow.scale.set((state.detailCm.baseLength / 120) * sx, (state.detailCm.baseWidth / 25) * sz, 1);
     fitCameraToModel();
   }
 
@@ -725,14 +854,38 @@ autoRotateBtn.addEventListener('click', () => {
 // ------------------------------------------------------------
 // 10. 颜色与材质工艺
 // ------------------------------------------------------------
+function allProductMaterials() {
+  return [...new Set([...frameMaterials, ...bodyMaterials])];
+}
+
 function applyFrameColor(hex) {
   state.frameColor = hex;
   for (const mat of frameMaterials) mat.color.set(hex);
+  frameColorInput.value = hex;
+  frameColorHex.textContent = hex.toUpperCase();
+  setActiveColorButton(hex);
+  setActiveRalSwatch(hex);
 }
 
 function applyBodyColor(hex) {
   state.bodyColor = hex;
   for (const mat of bodyMaterials) mat.color.set(hex);
+  bodyColorInput.value = hex;
+  bodyColorHex.textContent = hex.toUpperCase();
+  setActiveRalSwatch(hex);
+}
+
+// 产品颜色预设 / RAL 色卡：作用于整个产品（边框 + 面板）
+function applyProductColor(hex) {
+  state.frameColor = hex;
+  state.bodyColor = hex;
+  for (const mat of allProductMaterials()) mat.color.set(hex);
+  frameColorInput.value = hex;
+  frameColorHex.textContent = hex.toUpperCase();
+  bodyColorInput.value = hex;
+  bodyColorHex.textContent = hex.toUpperCase();
+  setActiveColorButton(hex);
+  setActiveRalSwatch(hex);
 }
 
 function setActiveColorButton(hex) {
@@ -744,37 +897,122 @@ function setActiveColorButton(hex) {
   }
 }
 
-function syncFrameColorUI(hex) {
-  frameColorInput.value = hex;
-  frameColorHex.textContent = hex.toUpperCase();
-  setActiveColorButton(hex);
+function setActiveRalSwatch(hex) {
+  const bothSame = state.frameColor.toLowerCase() === state.bodyColor.toLowerCase();
+  for (const btn of ralGrid.querySelectorAll('.ral-swatch')) {
+    const active = bothSame && btn.dataset.color.toLowerCase() === hex.toLowerCase();
+    btn.classList.toggle('is-active', active);
+  }
 }
 
 colorOptions.addEventListener('click', (event) => {
   const btn = event.target.closest('.color-btn');
   if (!btn) return;
-  const hex = btn.dataset.color;
-  applyFrameColor(hex);
-  syncFrameColorUI(hex);
+  applyProductColor(btn.dataset.color);
 });
 
-frameColorInput.addEventListener('input', () => {
-  const hex = frameColorInput.value.toLowerCase();
-  applyFrameColor(hex);
-  syncFrameColorUI(hex);
+frameColorInput.addEventListener('input', () => applyFrameColor(frameColorInput.value.toLowerCase()));
+bodyColorInput.addEventListener('input', () => applyBodyColor(bodyColorInput.value.toLowerCase()));
+
+// ---------- 导入色卡 / RAL 色号网格 ----------
+function renderRalGrid() {
+  const q = ralSearch.value.trim().toLowerCase();
+  const list = state.palette.filter((c) => !q || c.code.toLowerCase().includes(q) || c.hex.includes(q));
+  ralGrid.innerHTML = '';
+  for (const item of list) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ral-swatch';
+    btn.dataset.code = item.code;
+    btn.dataset.color = item.hex;
+    btn.title = `${item.code} · ${item.hex.toUpperCase()}`;
+    btn.innerHTML =
+      `<span class="ral-swatch__chip" style="--chip: ${item.hex}"></span>` +
+      `<span class="ral-swatch__code">${item.code}</span>`;
+    ralGrid.appendChild(btn);
+  }
+  ralCount.textContent = state.palette.length + ' 色';
+  setActiveRalSwatch(state.frameColor);
+}
+
+ralToggle.addEventListener('click', () => {
+  const expanded = ralToggle.getAttribute('aria-expanded') === 'true';
+  ralToggle.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+  ralPanel.hidden = expanded;
 });
 
-bodyColorInput.addEventListener('input', () => {
-  const hex = bodyColorInput.value.toLowerCase();
-  applyBodyColor(hex);
-  bodyColorHex.textContent = hex.toUpperCase();
+ralSearch.addEventListener('input', renderRalGrid);
+ralGrid.addEventListener('click', (event) => {
+  const btn = event.target.closest('.ral-swatch');
+  if (!btn) return;
+  applyProductColor(btn.dataset.color);
 });
 
+importPaletteBtn.addEventListener('click', () => paletteFile.click());
+paletteFile.addEventListener('change', () => {
+  if (paletteFile.files[0]) importPaletteImage(paletteFile.files[0]);
+  paletteFile.value = '';
+});
+
+// 从任意色卡图片里提取主色块，作为追加色号（C01、C02…）导入到色卡列表
+function importPaletteImage(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      const scale = Math.min(1, 160 / Math.max(img.width, img.height));
+      c.width = Math.max(1, Math.round(img.width * scale));
+      c.height = Math.max(1, Math.round(img.height * scale));
+      const ctx = c.getContext('2d');
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      const data = ctx.getImageData(0, 0, c.width, c.height).data;
+      const buckets = new Map();
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        if (r > 235 && g > 235 && b > 235) continue; // 跳过白底/白字
+        const key = `${r >> 4}-${g >> 4}-${b >> 4}`;
+        const e = buckets.get(key) || { r: 0, g: 0, b: 0, n: 0 };
+        e.r += r; e.g += g; e.b += b; e.n++;
+        buckets.set(key, e);
+      }
+      const picked = [...buckets.values()]
+        .filter((e) => e.n >= 6)
+        .sort((a, b) => b.n - a.n)
+        .slice(0, 36)
+        .map((e) => '#' + [e.r / e.n, e.g / e.n, e.b / e.n].map((v) => Math.round(v).toString(16).padStart(2, '0')).join(''));
+      // 去重并避开已导入的色号
+      const existing = new Set(state.palette.map((x) => x.hex.toLowerCase()));
+      let added = 0;
+      for (const hex of picked) {
+        if (existing.has(hex)) continue;
+        existing.add(hex);
+        added++;
+        state.palette.push({ code: 'C' + String(added).padStart(2, '0'), hex });
+      }
+      renderRalGrid();
+      ralStatus.textContent = added
+        ? `已从「${file.name}」导入 ${added} 个颜色（C01–C${String(added).padStart(2, '0')}）`
+        : '图片中的颜色已全部在色卡中，无需重复导入';
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+// ---------- 产品工艺：金属度 / 粗糙度 / 透明度（作用于整个产品） ----------
 function applyFinish() {
-  for (const mat of frameMaterials) {
+  const transparent = state.opacity < 0.999;
+  for (const mat of allProductMaterials()) {
     mat.metalness = state.metalness;
     mat.roughness = state.roughness;
+    mat.opacity = state.opacity;
+    if (mat.transparent !== transparent) {
+      mat.transparent = transparent; // 只在布尔变化时触发着色器更新，避免滑块卡顿
+      mat.needsUpdate = true;
+    }
   }
+  if (brandMaterial) brandMaterial.opacity = state.opacity;
 }
 
 metalnessInput.addEventListener('input', () => {
@@ -786,6 +1024,12 @@ metalnessInput.addEventListener('input', () => {
 roughnessInput.addEventListener('input', () => {
   state.roughness = Number(roughnessInput.value) / 100;
   roughnessValue.textContent = roughnessInput.value + '%';
+  applyFinish();
+});
+
+opacityInput.addEventListener('input', () => {
+  state.opacity = Number(opacityInput.value) / 100;
+  opacityValue.textContent = opacityInput.value + '%';
   applyFinish();
 });
 
@@ -819,17 +1063,17 @@ function resetAll() {
   state.frameColor = DEFAULT_FRAME_COLOR;
   state.bodyColor = DEFAULT_BODY_COLOR;
   applyFrameColor(DEFAULT_FRAME_COLOR);
-  syncFrameColorUI(DEFAULT_FRAME_COLOR);
-  bodyColorInput.value = DEFAULT_BODY_COLOR;
-  bodyColorHex.textContent = DEFAULT_BODY_COLOR.toUpperCase();
   applyBodyColor(DEFAULT_BODY_COLOR);
 
   state.metalness = DEFAULT_METALNESS;
   state.roughness = DEFAULT_ROUGHNESS;
+  state.opacity = DEFAULT_OPACITY;
   metalnessInput.value = String(Math.round(DEFAULT_METALNESS * 100));
   metalnessValue.textContent = Math.round(DEFAULT_METALNESS * 100) + '%';
   roughnessInput.value = String(Math.round(DEFAULT_ROUGHNESS * 100));
   roughnessValue.textContent = Math.round(DEFAULT_ROUGHNESS * 100) + '%';
+  opacityInput.value = String(Math.round(DEFAULT_OPACITY * 100));
+  opacityValue.textContent = Math.round(DEFAULT_OPACITY * 100) + '%';
   applyFinish();
 
   state.rotationDeg = DEFAULT_ROTATION_DEG;
@@ -842,6 +1086,11 @@ function resetAll() {
   state.brand = { ...DEFAULT_BRAND };
   syncBrandUI();
   renderBrandTexture();
+
+  state.palette = RAL_COLORS.map((c) => ({ ...c }));
+  ralSearch.value = '';
+  ralStatus.textContent = '已按色卡图导入 RAL 色号，点击色块应用到整个产品';
+  renderRalGrid();
 
   camera.position.copy(controls.target).addScaledVector(VIEW_DIR, 10);
   applyModelState();
@@ -868,6 +1117,8 @@ loader.load(
 
     glbGroup.traverse((obj) => {
       if (!obj.isMesh) return;
+      obj.castShadow = true;
+      obj.receiveShadow = true;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const mat of mats) {
         if (!mat) continue;
@@ -886,6 +1137,7 @@ loader.load(
     applyBodyColor(state.bodyColor);
     applyFinish();
     syncBrandUI();
+    renderRalGrid();
     applyModelState();
   },
   undefined,
@@ -963,11 +1215,19 @@ window.__guardrailDebug = {
       detailCm: { ...state.detailCm },
       useParametric: useParametric(),
       paramMeshCount: paramGroup ? paramGroup.children.length : 0,
+      shadows: renderer.shadowMap.enabled,
+      paletteCount: state.palette.length,
+      ralSwatches: ralGrid.querySelectorAll('.ral-swatch').length,
       brand: { ...state.brand, logoLoaded: !!logoImage, hasTexture: !!brandTexture, planeCount: brandGroup ? brandGroup.children.length : 0 },
       frameColor: frameMaterials[0] ? '#' + frameMaterials[0].color.getHexString() : null,
       bodyColor: bodyMaterials[0] ? '#' + bodyMaterials[0].color.getHexString() : null,
       metalness: frameMaterials[0] ? frameMaterials[0].metalness : null,
       roughness: frameMaterials[0] ? frameMaterials[0].roughness : null,
+      opacity: frameMaterials[0] ? frameMaterials[0].opacity : null,
+      transparent: frameMaterials[0] ? frameMaterials[0].transparent : null,
+      bodyFinish: bodyMaterials[0]
+        ? { metalness: bodyMaterials[0].metalness, roughness: bodyMaterials[0].roughness, opacity: bodyMaterials[0].opacity, transparent: bodyMaterials[0].transparent }
+        : null,
       rotationDeg: state.rotationDeg,
       scaleVec: model ? model.scale.toArray() : null,
       ratioText: ratioValue.textContent,

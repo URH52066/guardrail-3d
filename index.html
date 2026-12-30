@@ -37,7 +37,7 @@
           <span class="brand__mark" aria-hidden="true"></span>
           <div class="brand__text">
             <h1 class="brand__title">护栏花箱 · 3D 定制预览</h1>
-            <p class="brand__desc">自由调整整体与细部尺寸、边框配色与品牌标识，实时查看产品效果</p>
+            <p class="brand__desc">自由调整整体与细部尺寸、产品配色与品牌标识，实时查看产品效果</p>
           </div>
         </div>
         <span class="topbar__badge">实时渲染</span>
@@ -101,10 +101,10 @@
             </div>
           </section>
 
-          <!-- 组 2：颜色配置 -->
+          <!-- 组 2：产品颜色（预设作用于整个产品；RAL 色卡 + 导入色卡；部件颜色细调） -->
           <section class="group" aria-labelledby="group-color">
-            <h2 class="group__title" id="group-color">边框颜色</h2>
-            <div class="colors" id="color-options" role="group" aria-label="边框预设颜色">
+            <h2 class="group__title" id="group-color">产品颜色</h2>
+            <div class="colors" id="color-options" role="group" aria-label="产品预设颜色">
               <button type="button" class="color-btn is-active" data-color="#1a1a1a" aria-pressed="true">
                 <span class="color-btn__swatch" style="--swatch: #1a1a1a"></span>
                 <span class="color-btn__name">黑色</span>
@@ -122,8 +122,27 @@
               </button>
             </div>
 
+            <!-- 导入色卡 / RAL 色号展开项 -->
+            <button type="button" id="ral-toggle" class="detail-toggle" aria-expanded="false" aria-controls="ral-panel">
+              <span class="detail-toggle__text">导入色卡 · RAL 色号</span>
+              <span class="detail-toggle__right">
+                <span class="detail-toggle__meta" id="ral-count">47 色</span>
+                <span class="detail-toggle__arrow" aria-hidden="true">▾</span>
+              </span>
+            </button>
+
+            <div id="ral-panel" class="detail-params" hidden>
+              <div class="ral-toolbar">
+                <input type="search" id="ral-search" class="ral-search" placeholder="搜索色号，如 RAL 6002" autocomplete="off" />
+                <button type="button" id="import-palette-btn" class="ral-import" title="从色卡图片导入更多颜色">导入色卡图片</button>
+                <input type="file" id="palette-file" accept="image/*" hidden />
+              </div>
+              <p class="hint" id="ral-status">已按色卡图导入 RAL 色号，点击色块应用到整个产品</p>
+              <div id="ral-grid" class="ral-grid" role="group" aria-label="RAL 色号列表"></div>
+            </div>
+
             <div class="pick-row">
-              <label class="field__label" for="frame-color-input">自定义边框</label>
+              <label class="field__label" for="frame-color-input">边框颜色</label>
               <div class="pick-row__control">
                 <input type="color" id="frame-color-input" class="color-picker" value="#1a1a1a" aria-label="自定义边框颜色" />
                 <span class="pick-row__hex" id="frame-color-hex">#1A1A1A</span>
@@ -139,9 +158,9 @@
             </div>
           </section>
 
-          <!-- 组 3：表面工艺（边框材质） -->
+          <!-- 组 3：产品工艺（作用于整个产品：金属度、粗糙度、透明度） -->
           <section class="group" aria-labelledby="group-finish">
-            <h2 class="group__title" id="group-finish">边框工艺</h2>
+            <h2 class="group__title" id="group-finish">产品工艺</h2>
             <div class="slider-row">
               <div class="slider-row__head">
                 <label for="metalness-input">金属度</label>
@@ -155,6 +174,13 @@
                 <output id="roughness-value" for="roughness-input">55%</output>
               </div>
               <input id="roughness-input" class="range" type="range" min="0" max="100" step="1" value="55" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-row__head">
+                <label for="opacity-input">透明度</label>
+                <output id="opacity-value" for="opacity-input">100%</output>
+              </div>
+              <input id="opacity-input" class="range" type="range" min="0" max="100" step="1" value="100" />
             </div>
           </section>
 
@@ -211,25 +237,27 @@
                   <div class="brand-field">
                     <label for="brand-en-font">英文字体</label>
                     <select id="brand-en-font">
-                      <option value="Montserrat" selected>Montserrat</option>
-                      <option value="Arial">Arial</option>
-                      <option value="Georgia">Georgia</option>
-                      <option value="Times New Roman">Times New Roman</option>
-                      <option value="Impact">Impact</option>
+                      <option value="Montserrat" data-web="1" selected>Montserrat</option>
+                      <option value="Arial" data-web="1">Arial</option>
+                      <option value="Georgia" data-web="1">Georgia</option>
+                      <option value="Times New Roman" data-web="1">Times New Roman</option>
+                      <option value="Impact" data-web="1">Impact</option>
                     </select>
                   </div>
                   <div class="brand-field">
                     <label for="brand-zh-font">中文字体</label>
                     <select id="brand-zh-font">
-                      <option value="Noto Sans SC" selected>Noto Sans SC</option>
-                      <option value="Microsoft YaHei">微软雅黑</option>
-                      <option value="PingFang SC">苹方</option>
-                      <option value="SimHei">黑体</option>
-                      <option value="KaiTi">楷体</option>
-                      <option value="SimSun">宋体</option>
+                      <option value="Noto Sans SC" data-web="1" selected>Noto Sans SC</option>
+                      <option value="Microsoft YaHei" data-web="1">微软雅黑</option>
+                      <option value="PingFang SC" data-web="1">苹方</option>
+                      <option value="SimHei" data-web="1">黑体</option>
+                      <option value="KaiTi" data-web="1">楷体</option>
+                      <option value="SimSun" data-web="1">宋体</option>
                     </select>
                   </div>
                 </div>
+                <button type="button" id="read-local-fonts" class="local-font-btn">读取本机字体</button>
+                <p class="hint" id="local-font-status">尚未读取本机字体；当前列出的是网页已加载与系统常用字体</p>
                 <div class="brand-weight">
                   <span>字重</span>
                   <div class="chips" id="brand-weight-chips">
@@ -246,7 +274,6 @@
                     <span class="pick-row__hex" id="brand-color-hex">#2B2B2B</span>
                   </div>
                 </div>
-                <p class="hint">网页字体加载失败时自动使用系统字体</p>
               </div>
 
               <!-- LOGO 上传模式 -->
