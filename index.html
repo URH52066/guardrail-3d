@@ -40,7 +40,12 @@
             <p class="brand__desc">自由调整整体与细部尺寸、产品配色与品牌标识，实时查看产品效果</p>
           </div>
         </div>
-        <span class="topbar__badge">实时渲染</span>
+        <div class="topbar__actions">
+          <button type="button" id="tutorial-btn" class="topbar__help" title="查看操作教程与快捷键（?）">
+            <span aria-hidden="true">?</span> 操作教程 / 快捷键
+          </button>
+          <span class="topbar__badge">实时渲染</span>
+        </div>
       </div>
     </header>
 
@@ -79,6 +84,7 @@
             <button type="button" id="be-redo" title="重做" aria-label="重做">↷</button>
             <button type="button" id="be-reset" title="重置变换" aria-label="重置变换">⟲</button>
             <button type="button" id="be-flip" title="水平翻转" aria-label="水平翻转">⇄</button>
+            <button type="button" id="be-center" title="居中对齐（C）" aria-label="居中对齐">⊕</button>
             <span class="brand-editor__sep" aria-hidden="true"></span>
             <button type="button" id="be-cancel" class="brand-editor__text-btn">取消</button>
             <button type="button" id="be-done" class="brand-editor__text-btn is-primary">完成</button>
@@ -247,6 +253,24 @@
                 </label>
               </div>
 
+              <!-- 双面开启时出现：独立编辑正面 / 背面，以及两面位置联动 -->
+              <div id="brand-side-row" class="brand-side-row" hidden>
+                <span class="brand-side-row__label">当前编辑面</span>
+                <div class="tabs tabs--side" id="brand-side-tabs" role="tablist" aria-label="选择编辑正面或背面">
+                  <button type="button" class="tab is-active" data-side="front" role="tab" aria-selected="true">正面</button>
+                  <button type="button" class="tab" data-side="back" role="tab" aria-selected="false">背面</button>
+                </div>
+              </div>
+              <div id="brand-link-row" class="brand-enable brand-enable--sub" hidden>
+                <span class="brand-enable__label">两面位置联动</span>
+                <label class="switch" title="开启后移动/旋转/缩放当前面时，另一面同步变化；默认关闭，两面独立">
+                  <input type="checkbox" id="brand-link-toggle" />
+                  <span class="switch__track" aria-hidden="true"><span class="switch__thumb"></span></span>
+                  <span class="switch__label">联动</span>
+                </label>
+              </div>
+              <button type="button" id="brand-copy-face" class="brand-inline-edit" hidden>将当前面复制到另一面 ⇄</button>
+
               <div class="tabs" id="brand-tabs" role="tablist">
                 <button type="button" class="tab is-active" data-tab="text" role="tab" aria-selected="true">默认徽标 + 文字</button>
                 <button type="button" class="tab" data-tab="logo" role="tab" aria-selected="false">上传我的 LOGO</button>
@@ -350,6 +374,35 @@
           <button type="button" id="reset-btn" class="reset-btn">重置全部参数</button>
         </footer>
       </aside>
+    </div>
+  </div>
+
+  <!-- 首次进入自动弹出的分步操作教程 / 快捷键说明（可跳过，顶部 ? 按钮随时调出） -->
+  <div id="tutorial-modal" class="tutorial-modal" hidden role="dialog" aria-modal="true" aria-labelledby="tutorial-title">
+    <div class="tutorial-modal__backdrop" data-tutorial-close="skip"></div>
+    <div class="tutorial-card">
+      <div class="tutorial-card__head">
+        <div>
+          <span class="tutorial-card__kicker" id="tutorial-kicker">新手引导 · 1 / 6</span>
+          <h2 class="tutorial-card__title" id="tutorial-title">操作教程与快捷键</h2>
+        </div>
+        <button type="button" id="tutorial-close" class="tutorial-card__close" aria-label="关闭教程" title="跳过教程">×</button>
+      </div>
+      <div class="tutorial-card__body">
+        <p class="tutorial-card__desc" id="tutorial-desc"></p>
+        <div class="tutorial-card__extra" id="tutorial-extra"></div>
+      </div>
+      <div class="tutorial-card__foot">
+        <label class="tutorial-card__remember">
+          <input type="checkbox" id="tutorial-dont-show" checked />
+          <span>不再自动弹出</span>
+        </label>
+        <div class="tutorial-card__actions">
+          <button type="button" id="tutorial-skip" class="tutorial-btn tutorial-btn--ghost">跳过教程</button>
+          <button type="button" id="tutorial-prev" class="tutorial-btn">上一步</button>
+          <button type="button" id="tutorial-next" class="tutorial-btn tutorial-btn--primary">下一步</button>
+        </div>
+      </div>
     </div>
   </div>
 

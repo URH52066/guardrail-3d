@@ -67,9 +67,9 @@ const NEAR = 0.05;
 const FAR = 300;
 const VIEW_DIR = new THREE.Vector3(1, 0.62, 1.15).normalize();
 
-// 品牌默认设置：lengthCm / heightCm 为字体或 LOGO 实际最外围轮廓尺寸（cm）
-const DEFAULT_BRAND = {
-  visible: false,
+// 品牌单面默认设置：lengthCm / heightCm 为字体或 LOGO 实际最外围轮廓尺寸（cm）
+// 正面、背面各持一份，可以分别设置不同文字、LOGO、尺寸、位置、角度与颜色
+const DEFAULT_BRAND_FACE = {
   mode: 'text',                 // 'text' | 'logo'
   en: 'MYLOVERY',
   zh: '麦浪陶陶',
@@ -85,18 +85,19 @@ const DEFAULT_BRAND = {
   offsetY: 0,                     // 相对面板中心垂直偏移（cm）
   rotationDeg: 0,                 // 面板平面内旋转角（°）
   flipX: false,                   // 水平翻转
-  doubleSided: true,              // 双面显示（true = 正反面都有，false = 仅正面）
   logoColor: null                 // null = 保留上传 LOGO 原色；否则为着色 HEX
 };
 
 // 旋转磁吸：接近 0° / 90° / 180° / 270° / 360° 时自动对齐
 const ROTATE_SNAP_STEP = 90;
 const ROTATE_SNAP_THRESHOLD = 6;
+// 位置磁吸：接近可印区域中心时自动对齐（水平/垂直独立吸合）
+const CENTER_SNAP_CM = 3;
 
 // 品牌最外围尺寸（文字 / LOGO 共用）：与尺寸参数一致的「滑块 + 数值框 + cm」
 const BRAND_DIM_SPECS = {
-  length: { label: '长度', def: DEFAULT_BRAND.lengthCm, panelKey: 'panelLength', maxRatio: 0.92 },
-  height: { label: '高度', def: DEFAULT_BRAND.heightCm, panelKey: 'panelHeight', maxRatio: 0.88 }
+  length: { label: '长度', def: DEFAULT_BRAND_FACE.lengthCm, panelKey: 'panelLength', maxRatio: 0.92 },
+  height: { label: '高度', def: DEFAULT_BRAND_FACE.heightCm, panelKey: 'panelHeight', maxRatio: 0.88 }
 };
 
 // 正面视角方向（+Z 正对中间板正面；水平旋转时随模型一起旋转）
@@ -145,6 +146,11 @@ const brandContent = document.getElementById('brand-content');
 const brandStatus = document.getElementById('brand-status');
 const brandToggle = document.getElementById('brand-toggle');
 const brandDoubleToggle = document.getElementById('brand-double-toggle');
+const brandSideRow = document.getElementById('brand-side-row');
+const brandSideTabs = document.getElementById('brand-side-tabs');
+const brandLinkRow = document.getElementById('brand-link-row');
+const brandLinkToggle = document.getElementById('brand-link-toggle');
+const brandCopyFace = document.getElementById('brand-copy-face');
 const brandDims = document.getElementById('brand-dims');
 const brandDimHint = document.getElementById('brand-dim-hint');
 const brandUniformToggle = document.getElementById('brand-uniform-toggle');
@@ -178,6 +184,7 @@ const beUndoBtn = document.getElementById('be-undo');
 const beRedoBtn = document.getElementById('be-redo');
 const beResetBtn = document.getElementById('be-reset');
 const beFlipBtn = document.getElementById('be-flip');
+const beCenterBtn = document.getElementById('be-center');
 const beCancelBtn = document.getElementById('be-cancel');
 const beDoneBtn = document.getElementById('be-done');
 let editingBrand = false;
@@ -542,8 +549,16 @@ const state = {
   opacity: DEFAULT_OPACITY,
   rotationDeg: DEFAULT_ROTATION_DEG,
   palette: RAL_COLORS.map((c) => ({ ...c })), // 内置 RAL 色卡 + 用户导入的色卡
-  brand: { ...DEFAULT_BRAND }
+  // 正反面各一份独立配置；state.brand 始终指向当前编辑面的那份
+  brandFaces: {
+    front: { ...DEFAULT_BRAND_FACE },
+    back: { ...DEFAULT_BRAND_FACE }
+  },
+  brandSide: 'front',
+  brandShared: { visible: false, doubleSided: true, linkMove: false },
+  brand: null
 };
+state.brand = state.brandFaces.front;
 
 let model = null;          // 根节点：挂 glbGroup、paramGroup、brandGroup
 let glbGroup = null;
@@ -553,14 +568,22 @@ let bodyMaterials = [];
 let firstFrameRendered = false;
 let paramDirty = true;
 
-// 品牌相关运行态
+// 品牌相关运行态：正反面各自拥有 pivot / 平面 / 材质 / 纹理
 let brandGroup = null;
-let brandPivot = null;
+let brandFrontPivot = null;
+let brandBackPivot = null;
 let brandFront = null;
 let brandBack = null;
-let brandMaterial = null;
-let brandTexture = null;
-let logoImage = null;
+const brandMaterials = { front: null, back: null };
+const brandTextures = { front: null, back: null };
+const faceLogos = {
+  front: { image: null, originalSrc: '', processedCanvas: null, processedKey: '' },
+  back: { image: null, originalSrc: '', processedCanvas: null, processedKey: '' }
+};
+let logoImage = null;          // 当前编辑面的 LOGO 图（切换面时同步）
+let logoOriginalSrc = '';
+let processedLogoCanvas = null;
+let processedLogoKey = '';
 let lastBrandPlaneKey = '';
 
 function useParametric() {
@@ -658,14 +681,37 @@ function rebuildParamGeometry() {
 }
 
 // ------------------------------------------------------------
-// 6. 品牌纹理：把文字或 LOGO 绘制到 CanvasTexture，贴在面板正反面
+// 6. 品牌纹理：把文字或 LOGO 绘制到 CanvasTexture，正反面各自独立
 // ------------------------------------------------------------
-// 品牌贴片平面尺寸 = 用户设定的最外围轮廓尺寸（cm → m）
-function brandPlaneSize() {
+const OTHER_SIDE = (side) => (side === 'front' ? 'back' : 'front');
+const activeSide = () => state.brandSide;
+const activeBrandPivot = () => (state.brandSide === 'front' ? brandFrontPivot : brandBackPivot);
+const activeBrandPlane = () => (state.brandSide === 'front' ? brandFront : brandBack);
+const brandPivotOf = (side) => (side === 'front' ? brandFrontPivot : brandBackPivot);
+
+// 当前编辑面的 LOGO 运行态与 faceLogos[side] 同步
+function saveActiveLogoRefs() {
+  const f = faceLogos[state.brandSide];
+  f.image = logoImage;
+  f.originalSrc = logoOriginalSrc;
+  f.processedCanvas = processedLogoCanvas;
+  f.processedKey = processedLogoKey;
+}
+function syncActiveLogoRefs() {
+  const f = faceLogos[state.brandSide];
+  logoImage = f.image;
+  logoOriginalSrc = f.originalSrc;
+  processedLogoCanvas = f.processedCanvas;
+  processedLogoKey = f.processedKey;
+}
+
+// 品牌贴片平面尺寸 = 当前面设定的最外围轮廓尺寸（cm → m）
+function brandPlaneSize(side = activeSide()) {
   const d = state.detailCm;
+  const b = state.brandFaces[side];
   return {
-    w: state.brand.lengthCm / 100,
-    h: state.brand.heightCm / 100,
+    w: b.lengthCm / 100,
+    h: b.heightCm / 100,
     y: (d.panelClearance + d.panelHeight / 2) / 100,
     z: (d.panelThickness / 100) / 2 + 0.002
   };
@@ -674,43 +720,50 @@ function brandPlaneSize() {
 function updateBrandGeometry() {
   if (!brandGroup || !brandFront || !brandBack) return;
   syncBrandDimLimits();
-  const p = brandPlaneSize();
-  const key = [p.w, p.h, p.y, p.z].map((v) => v.toFixed(5)).join('|');
+  const pf = brandPlaneSize('front');
+  const pb = brandPlaneSize('back');
+  const key = [pf.w, pf.h, pb.w, pb.h, pf.y, pf.z].map((v) => v.toFixed(5)).join('|');
   if (key !== lastBrandPlaneKey) {
     lastBrandPlaneKey = key;
     brandFront.geometry.dispose();
     brandBack.geometry.dispose();
-    const geo = new THREE.PlaneGeometry(p.w, p.h);
-    brandFront.geometry = geo.clone();
-    brandBack.geometry = geo.clone();
-    geo.dispose();
-    brandFront.position.set(0, 0, p.z);
-    brandBack.position.set(0, 0, -p.z);
+    brandFront.geometry = new THREE.PlaneGeometry(pf.w, pf.h);
+    brandBack.geometry = new THREE.PlaneGeometry(pb.w, pb.h);
+    brandFront.position.set(0, 0, pf.z);
+    brandBack.position.set(0, 0, -pb.z);
     brandBack.rotation.y = Math.PI;
-    renderBrandTexture(); // 面板尺寸或宽高比变化时重绘纹理
+    renderBrandTexture('front');
+    renderBrandTexture('back');
   }
   applyBrandPlacement();
 }
 
-// 位置 / 旋转 / 翻转统一由 pivot 承载，保证正反面同步变换
+// 位置 / 旋转 / 翻转由各自 pivot 承载，默认互不影响
 function applyBrandPlacement() {
-  if (!brandPivot || !brandGroup) return;
-  const p = brandPlaneSize();
+  if (!brandGroup || !brandFrontPivot || !brandBackPivot) return;
+  const baseY = brandPlaneSize('front').y;
   clampBrandOffsets();
-  brandPivot.position.set(state.brand.offsetX / 100, p.y + state.brand.offsetY / 100, 0);
-  brandPivot.rotation.z = THREE.MathUtils.degToRad(state.brand.rotationDeg);
-  brandPivot.scale.x = state.brand.flipX ? -1 : 1;
-  brandGroup.visible = state.brand.visible;
+  for (const side of ['front', 'back']) {
+    const b = state.brandFaces[side];
+    const pivot = brandPivotOf(side);
+    pivot.position.set(b.offsetX / 100, baseY + b.offsetY / 100, 0);
+    pivot.rotation.z = THREE.MathUtils.degToRad(b.rotationDeg);
+    pivot.scale.x = b.flipX ? -1 : 1;
+  }
+  brandGroup.visible = state.brandShared.visible;
   brandFront.visible = true;
-  brandBack.visible = !!state.brand.doubleSided;
+  brandBack.visible = !!state.brandShared.doubleSided;
 }
 
 function clampBrandOffsets() {
   const d = state.detailCm;
   const maxX = d.panelLength / 2;
   const maxY = d.panelHeight / 2;
-  state.brand.offsetX = round2(Math.min(maxX, Math.max(-maxX, state.brand.offsetX)));
-  state.brand.offsetY = round2(Math.min(maxY, Math.max(-maxY, state.brand.offsetY)));
+  for (const side of ['front', 'back']) {
+    const b = state.brandFaces[side];
+    b.offsetX = round2(Math.min(maxX, Math.max(-maxX, b.offsetX)));
+    b.offsetY = round2(Math.min(maxY, Math.max(-maxY, b.offsetY)));
+  }
 }
 
 function fitText(ctx, text, fontFamily, weight, maxWidth, baseSize) {
@@ -742,32 +795,37 @@ function measureContentBounds(ctx, W, H) {
   return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
 }
 
-let processedLogoCanvas = null;
-let processedLogoKey = '';
-
-// 按 LOGO 颜色生成着色图：保留原图 alpha 通道，把非透明像素替换为目标色
-function getProcessedLogoImage() {
-  if (!logoImage) return null;
-  const color = state.brand.logoColor;
-  if (!color) return logoImage;
-  const key = logoImage.src + '|' + color;
-  if (processedLogoCanvas && processedLogoKey === key) return processedLogoCanvas;
+// 按 LOGO 颜色生成着色图：保留原图 alpha 通道，把非透明像素替换为目标色（每面独立缓存）
+function getProcessedLogoImage(side = activeSide()) {
+  const rec = faceLogos[side];
+  const img = rec.image;
+  if (!img) return null;
+  const color = state.brandFaces[side].logoColor;
+  if (!color) return img;
+  const key = img.src + '|' + color;
+  if (rec.processedCanvas && rec.processedKey === key) return rec.processedCanvas;
   const c = document.createElement('canvas');
-  c.width = logoImage.naturalWidth || logoImage.width;
-  c.height = logoImage.naturalHeight || logoImage.height;
+  c.width = img.naturalWidth || img.width;
+  c.height = img.naturalHeight || img.height;
   const ctx = c.getContext('2d');
-  ctx.drawImage(logoImage, 0, 0, c.width, c.height);
+  ctx.drawImage(img, 0, 0, c.width, c.height);
   ctx.globalCompositeOperation = 'source-in';
   ctx.fillStyle = color;
   ctx.fillRect(0, 0, c.width, c.height);
-  processedLogoCanvas = c;
-  processedLogoKey = key;
+  if (side === activeSide()) {
+    processedLogoCanvas = c;
+    processedLogoKey = key;
+  }
+  rec.processedCanvas = c;
+  rec.processedKey = key;
   return c;
 }
 
-function renderBrandTexture() {
-  if (!brandMaterial) return;
-  const b = state.brand;
+function renderBrandTexture(side = activeSide()) {
+  const mat = brandMaterials[side];
+  if (!mat) return;
+  const b = state.brandFaces[side];
+  const sideLogo = faceLogos[side].image;
 
   // 第一步：在较大的透明画布上按原比例绘制文字或 LOGO
   const SRC_W = 1200;
@@ -778,8 +836,8 @@ function renderBrandTexture() {
   const sctx = src.getContext('2d', { willReadFrequently: true });
   sctx.clearRect(0, 0, SRC_W, SRC_H);
 
-  if (b.mode === 'logo' && logoImage) {
-    const img = getProcessedLogoImage();
+  if (b.mode === 'logo' && sideLogo) {
+    const img = getProcessedLogoImage(side);
     const ratio = Math.min((SRC_W * 0.9) / img.width, (SRC_H * 0.9) / img.height);
     const dw = img.width * ratio;
     const dh = img.height * ratio;
@@ -815,7 +873,6 @@ function renderBrandTexture() {
 
   // 第二步：裁掉透明边距，得到最外围轮廓
   const bounds = measureContentBounds(sctx, SRC_W, SRC_H);
-  lastBrandBBoxPx = { ...bounds, srcWidth: SRC_W, srcHeight: SRC_H };
 
   // 第三步：把最外围轮廓完整铺满目标画布（目标宽高比 = 长度 / 高度）
   const ratioWH = Math.max(MIN_CM, b.lengthCm) / Math.max(MIN_CM, b.heightCm);
@@ -836,16 +893,18 @@ function renderBrandTexture() {
   const inset = 1; // 留 1px 防止边缘抗锯齿被裁
   ctx.drawImage(src, bounds.x, bounds.y, bounds.w, bounds.h, inset, inset, W - inset * 2, H - inset * 2);
 
-  if (brandTexture) brandTexture.dispose();
-  brandTexture = new THREE.CanvasTexture(canvas);
-  brandTexture.colorSpace = THREE.SRGBColorSpace;
-  brandTexture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  brandMaterial.map = brandTexture;
-  brandMaterial.needsUpdate = true;
+  if (brandTextures[side]) brandTextures[side].dispose();
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  brandTextures[side] = tex;
+  mat.map = tex;
+  mat.needsUpdate = true;
+  if (side === activeSide()) lastBrandBBoxPx = { ...bounds, srcWidth: SRC_W, srcHeight: SRC_H };
 }
 
-function setupBrandGroup() {
-  brandMaterial = new THREE.MeshBasicMaterial({
+function makeBrandMaterial() {
+  return new THREE.MeshBasicMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.FrontSide,
@@ -853,18 +912,28 @@ function setupBrandGroup() {
     polygonOffset: true,
     polygonOffsetFactor: -2
   });
-  brandFront = new THREE.Mesh(new THREE.PlaneGeometry(DEFAULT_BRAND.lengthCm / 100, DEFAULT_BRAND.heightCm / 100), brandMaterial);
-  brandBack = new THREE.Mesh(new THREE.PlaneGeometry(DEFAULT_BRAND.lengthCm / 100, DEFAULT_BRAND.heightCm / 100), brandMaterial);
+}
+
+function setupBrandGroup() {
+  brandMaterials.front = makeBrandMaterial();
+  brandMaterials.back = makeBrandMaterial();
+  brandFront = new THREE.Mesh(new THREE.PlaneGeometry(DEFAULT_BRAND_FACE.lengthCm / 100, DEFAULT_BRAND_FACE.heightCm / 100), brandMaterials.front);
+  brandBack = new THREE.Mesh(new THREE.PlaneGeometry(DEFAULT_BRAND_FACE.lengthCm / 100, DEFAULT_BRAND_FACE.heightCm / 100), brandMaterials.back);
   brandFront.name = 'BrandFront';
   brandBack.name = 'BrandBack';
   brandBack.rotation.y = Math.PI;
-  brandPivot = new THREE.Group();
-  brandPivot.name = 'BrandPivot';
-  brandPivot.add(brandFront, brandBack);
+
+  brandFrontPivot = new THREE.Group();
+  brandFrontPivot.name = 'BrandFrontPivot';
+  brandFrontPivot.add(brandFront);
+  brandBackPivot = new THREE.Group();
+  brandBackPivot.name = 'BrandBackPivot';
+  brandBackPivot.add(brandBack);
+
   brandGroup = new THREE.Group();
   brandGroup.name = 'BrandDecal';
-  brandGroup.add(brandPivot);
-  brandGroup.visible = state.brand.visible;
+  brandGroup.add(brandFrontPivot, brandBackPivot);
+  brandGroup.visible = state.brandShared.visible;
   model.add(brandGroup);
   lastBrandPlaneKey = '';
   updateBrandGeometry();
@@ -872,8 +941,9 @@ function setupBrandGroup() {
 
 function syncBrandUI() {
   const b = state.brand;
-  brandToggle.checked = b.visible;
-  brandStatus.textContent = b.visible ? '已启用' : '未启用';
+  const shared = state.brandShared;
+  brandToggle.checked = shared.visible;
+  brandStatus.textContent = shared.visible ? (shared.doubleSided ? '双面已启用' : '已启用') : '未启用';
   brandEnInput.value = b.en;
   brandZhInput.value = b.zh;
   brandEnFont.value = b.enFont;
@@ -881,7 +951,16 @@ function syncBrandUI() {
   brandColorInput.value = b.color;
   brandColorHex.textContent = b.color.toUpperCase();
   brandUniformToggle.checked = b.uniform;
-  brandDoubleToggle.checked = !!b.doubleSided;
+  brandDoubleToggle.checked = !!shared.doubleSided;
+  brandLinkToggle.checked = !!shared.linkMove;
+  brandSideRow.hidden = !shared.doubleSided;
+  brandLinkRow.hidden = !shared.doubleSided;
+  brandCopyFace.hidden = !shared.doubleSided;
+  for (const tab of brandSideTabs.querySelectorAll('.tab')) {
+    const active = tab.dataset.side === state.brandSide;
+    tab.classList.toggle('is-active', active);
+    tab.setAttribute('aria-selected', active ? 'true' : 'false');
+  }
   logoColorInput.value = b.logoColor || '#2b2b2b';
   logoColorHex.textContent = b.logoColor ? b.logoColor.toUpperCase() : '原色';
   logoColorReset.hidden = !b.logoColor;
@@ -897,9 +976,26 @@ function syncBrandUI() {
   }
   brandTextPanel.hidden = b.mode !== 'text';
   brandLogoPanel.hidden = b.mode !== 'logo';
-  if (brandGroup) brandGroup.visible = b.visible;
+  if (brandGroup) brandGroup.visible = shared.visible;
   if (brandFront) brandFront.visible = true;
-  if (brandBack) brandBack.visible = !!b.doubleSided;
+  if (brandBack) brandBack.visible = !!shared.doubleSided;
+}
+
+// 切换当前编辑的正面 / 背面：两面配置与 LOGO 完全独立
+function switchBrandSide(side) {
+  if (side !== 'front' && side !== 'back') return;
+  if (state.brandSide === side) return;
+  if (editingBrand) exitBrandEdit(false);
+  saveActiveLogoRefs();
+  state.brandSide = side;
+  state.brand = state.brandFaces[side];
+  syncActiveLogoRefs();
+  syncBrandUI();
+  updateLogoPreview();
+  renderBrandTexture('front');
+  renderBrandTexture('back');
+  applyBrandPlacement();
+  updateBrandOverlay();
 }
 
 // 品牌事件绑定
@@ -909,12 +1005,49 @@ brandExpand.addEventListener('click', () => {
   brandContent.hidden = expanded;
 });
 brandToggle.addEventListener('change', () => {
-  state.brand.visible = brandToggle.checked;
+  state.brandShared.visible = brandToggle.checked;
+  syncBrandUI();
+  applyBrandPlacement();
+});
+let backInitialized = false;
+brandDoubleToggle.addEventListener('change', () => {
+  state.brandShared.doubleSided = brandDoubleToggle.checked;
+  if (state.brandShared.doubleSided && !backInitialized) {
+    // 首次开启双面时，背面沿用正面当前内容；之后两面完全独立编辑
+    saveActiveLogoRefs();
+    state.brandFaces.back = { ...state.brandFaces.front };
+    faceLogos.back = { ...faceLogos.front, processedCanvas: null, processedKey: '' };
+    backInitialized = true;
+    renderBrandTexture('back');
+  }
+  syncBrandUI();
+  applyBrandPlacement();
+  updateBrandOverlay();
+});
+brandSideTabs.addEventListener('click', (event) => {
+  const tab = event.target.closest('.tab[data-side]');
+  if (tab) switchBrandSide(tab.dataset.side);
+});
+brandLinkToggle.addEventListener('change', () => {
+  state.brandShared.linkMove = brandLinkToggle.checked;
   syncBrandUI();
 });
-brandDoubleToggle.addEventListener('change', () => {
-  state.brand.doubleSided = brandDoubleToggle.checked;
-  syncBrandUI();
+brandCopyFace.addEventListener('click', () => {
+  const from = state.brandSide;
+  const to = OTHER_SIDE(from);
+  saveActiveLogoRefs();
+  const other = state.brandFaces[to];
+  const src = state.brandFaces[from];
+  for (const key of Object.keys(DEFAULT_BRAND_FACE)) other[key] = src[key];
+  other.initialized = true;
+  faceLogos[to] = {
+    image: faceLogos[from].image,
+    originalSrc: faceLogos[from].originalSrc,
+    processedCanvas: null,
+    processedKey: ''
+  };
+  renderBrandTexture(to);
+  applyBrandPlacement();
   updateBrandOverlay();
 });
 brandUniformToggle.addEventListener('change', () => {
@@ -997,11 +1130,14 @@ brandColorInput.addEventListener('input', () => {
   syncBrandUI();
   renderBrandTexture();
 });
-let logoOriginalSrc = '';
 function updateLogoPreview() {
-  if (!logoImage) return;
+  if (!logoImage) {
+    logoPreview.hidden = true;
+    return;
+  }
   const img = getProcessedLogoImage();
   logoPreviewImg.src = img === logoImage ? logoOriginalSrc : img.toDataURL('image/png');
+  logoPreview.hidden = false;
 }
 
 function loadLogoFile(file) {
@@ -1012,12 +1148,13 @@ function loadLogoFile(file) {
     img.onload = () => {
       logoImage = img;
       logoOriginalSrc = reader.result;
+      processedLogoCanvas = null;
       processedLogoKey = '';
+      saveActiveLogoRefs();
       state.brand.logoColor = null;
       updateLogoPreview();
-      logoPreview.hidden = false;
       state.brand.mode = 'logo';
-      state.brand.visible = true;
+      state.brandShared.visible = true;
       syncBrandUI();
       renderBrandTexture();
     };
@@ -1037,7 +1174,9 @@ logoDropzone.addEventListener('drop', (e) => {
 logoClear.addEventListener('click', () => {
   logoImage = null;
   logoOriginalSrc = '';
+  processedLogoCanvas = null;
   processedLogoKey = '';
+  saveActiveLogoRefs();
   state.brand.logoColor = null;
   logoFile.value = '';
   logoPreview.hidden = true;
@@ -1048,12 +1187,16 @@ logoClear.addEventListener('click', () => {
 
 logoColorInput.addEventListener('input', () => {
   state.brand.logoColor = logoColorInput.value.toLowerCase();
+  processedLogoKey = '';
+  saveActiveLogoRefs();
   syncBrandUI();
   updateLogoPreview();
   renderBrandTexture();
 });
 logoColorReset.addEventListener('click', () => {
   state.brand.logoColor = null;
+  processedLogoKey = '';
+  saveActiveLogoRefs();
   syncBrandUI();
   updateLogoPreview();
   renderBrandTexture();
@@ -1061,7 +1204,10 @@ logoColorReset.addEventListener('click', () => {
 
 // 网页字体加载完成后重绘一次，确保用上 Montserrat / Noto Sans SC
 if (document.fonts && document.fonts.ready) {
-  document.fonts.ready.then(() => renderBrandTexture());
+  document.fonts.ready.then(() => {
+    renderBrandTexture('front');
+    renderBrandTexture('back');
+  });
 }
 
 // ------------------------------------------------------------
@@ -1352,7 +1498,9 @@ function applyFinish() {
       mat.needsUpdate = true;
     }
   }
-  if (brandMaterial) brandMaterial.opacity = state.opacity;
+  for (const side of ['front', 'back']) {
+    if (brandMaterials[side]) brandMaterials[side].opacity = state.opacity;
+  }
 }
 
 metalnessInput.addEventListener('input', () => {
@@ -1401,24 +1549,49 @@ let brandHistoryIndex = -1;
 let brandEntrySnapshot = null;
 let brandDrag = null;
 
-function captureBrandTransform() {
+function captureSideTransform(side) {
+  const b = state.brandFaces[side];
   return {
-    lengthCm: state.brand.lengthCm,
-    heightCm: state.brand.heightCm,
-    offsetX: state.brand.offsetX,
-    offsetY: state.brand.offsetY,
-    rotationDeg: state.brand.rotationDeg,
-    flipX: state.brand.flipX,
-    uniform: state.brand.uniform,
-    aspect: state.brand.aspect
+    lengthCm: b.lengthCm,
+    heightCm: b.heightCm,
+    offsetX: b.offsetX,
+    offsetY: b.offsetY,
+    rotationDeg: b.rotationDeg,
+    flipX: b.flipX,
+    uniform: b.uniform,
+    aspect: b.aspect
   };
 }
 
+// 历史快照同时记录正反面，撤销/重做可准确还原两面状态
+function captureBrandTransform() {
+  return {
+    sides: { front: captureSideTransform('front'), back: captureSideTransform('back') },
+    activeSide: state.brandSide,
+    linkMove: state.brandShared.linkMove
+  };
+}
+
+function setActiveSideSilent(side) {
+  if (state.brandSide === side) return;
+  saveActiveLogoRefs();
+  state.brandSide = side;
+  state.brand = state.brandFaces[side];
+  syncActiveLogoRefs();
+  updateLogoPreview();
+}
+
 function applyBrandTransform(snap) {
-  Object.assign(state.brand, snap);
+  state.brandShared.linkMove = !!snap.linkMove;
+  setActiveSideSilent(snap.activeSide);
+  for (const side of ['front', 'back']) {
+    Object.assign(state.brandFaces[side], snap.sides[side]);
+  }
   syncBrandUI();
   updateBrandGeometry();
-  renderBrandTexture();
+  renderBrandTexture('front');
+  renderBrandTexture('back');
+  applyBrandPlacement();
   updateBrandOverlay();
   updateBrandHistoryButtons();
 }
@@ -1436,15 +1609,31 @@ function pushBrandHistory() {
   updateBrandHistoryButtons();
 }
 
-// 把品牌局部坐标（cm，相对中心）投影到画布像素坐标
+// 把当前编辑面的品牌局部坐标（cm，相对中心）投影到画布像素坐标
 function brandLocalToScreen(uCm, vCm) {
-  const p = brandPlaneSize();
-  brandPivot.updateWorldMatrix(true, false);
-  const v = new THREE.Vector3(uCm / 100, vCm / 100, p.z).applyMatrix4(brandPivot.matrixWorld).project(camera);
+  const plane = activeBrandPlane();
+  if (!plane) return { x: 0, y: 0 };
+  plane.updateWorldMatrix(true, false);
+  const v = new THREE.Vector3(uCm / 100, vCm / 100, 0).applyMatrix4(plane.matrixWorld).project(camera);
   const rect = viewer.getBoundingClientRect();
   return { x: (v.x * 0.5 + 0.5) * rect.width, y: (-v.y * 0.5 + 0.5) * rect.height };
 }
 
+// 面板可印区域的中心（offset=0）在画布上的投影，用于居中磁吸引导线
+function panelCenterToScreen() {
+  if (!brandGroup) return { x: 0, y: 0 };
+  brandGroup.updateWorldMatrix(true, false);
+  const v = new THREE.Vector3(0, brandPlaneSize().y, 0).applyMatrix4(brandGroup.matrixWorld).project(camera);
+  const rect = viewer.getBoundingClientRect();
+  return { x: (v.x * 0.5 + 0.5) * rect.width, y: (-v.y * 0.5 + 0.5) * rect.height };
+}
+
+const svgGuideV = document.createElementNS(SVG_NS, 'line');
+svgGuideV.setAttribute('class', 'be-guide');
+svgGuideV.setAttribute('hidden', '1');
+const svgGuideH = document.createElementNS(SVG_NS, 'line');
+svgGuideH.setAttribute('class', 'be-guide');
+svgGuideH.setAttribute('hidden', '1');
 const svgHit = document.createElementNS(SVG_NS, 'polygon');
 svgHit.setAttribute('class', 'be-hit');
 const svgOutline = document.createElementNS(SVG_NS, 'polygon');
@@ -1465,11 +1654,11 @@ for (const h of BRAND_HANDLES) {
   r.style.cursor = h.cursor;
   svgHandles[h.id] = r;
 }
-brandEditorSvg.append(svgHit, svgOutline, svgRotateStem, svgRotate);
+brandEditorSvg.append(svgGuideV, svgGuideH, svgHit, svgOutline, svgRotateStem, svgRotate);
 for (const h of BRAND_HANDLES) brandEditorSvg.appendChild(svgHandles[h.id]);
 
 function updateBrandOverlay() {
-  if (!editingBrand || !brandPivot || !brandGroup || !brandGroup.visible) return;
+  if (!editingBrand || !activeBrandPivot() || !brandGroup || !brandGroup.visible) return;
   const L = state.brand.lengthCm;
   const H = state.brand.heightCm;
   const tl = brandLocalToScreen(-L / 2,  H / 2);
@@ -1502,12 +1691,46 @@ function updateBrandOverlay() {
   const tbTop = Math.min(viewer.clientHeight - 62, Math.max(8, boxBottom + 14));
   brandEditorToolbar.style.top = tbTop + 'px';
   brandEditorToolbar.style.bottom = 'auto';
+
+  if (centerSnapState.active) {
+    const c = panelCenterToScreen();
+    svgGuideV.setAttribute('x1', c.x); svgGuideV.setAttribute('x2', c.x);
+    svgGuideV.setAttribute('y1', 0); svgGuideV.setAttribute('y2', viewer.clientHeight);
+    svgGuideH.setAttribute('x1', 0); svgGuideH.setAttribute('x2', viewer.clientWidth);
+    svgGuideH.setAttribute('y1', c.y); svgGuideH.setAttribute('y2', c.y);
+  }
+}
+
+const centerSnapState = { active: false, x: false, y: false };
+function setCenterSnapFeedback(snapX, snapY, isExplicit = false) {
+  centerSnapState.active = snapX || snapY || isExplicit;
+  centerSnapState.x = snapX;
+  centerSnapState.y = snapY;
+  const showV = snapX || isExplicit;
+  const showH = snapY || isExplicit;
+  svgGuideV.removeAttribute('hidden');
+  svgGuideH.removeAttribute('hidden');
+  svgGuideV.style.display = showV ? '' : 'none';
+  svgGuideH.style.display = showH ? '' : 'none';
+  if (brandEditorTip) {
+    const label = isExplicit || (snapX && snapY)
+      ? '已磁吸居中'
+      : snapX ? '已磁吸水平居中' : snapY ? '已磁吸垂直居中' : brandTipDefaultText;
+    brandEditorTip.textContent = label;
+  }
+  if (centerSnapState.active) {
+    const c = panelCenterToScreen();
+    svgGuideV.setAttribute('x1', c.x); svgGuideV.setAttribute('x2', c.x);
+    svgGuideV.setAttribute('y1', 0); svgGuideV.setAttribute('y2', viewer.clientHeight);
+    svgGuideH.setAttribute('x1', 0); svgGuideH.setAttribute('x2', viewer.clientWidth);
+    svgGuideH.setAttribute('y1', c.y); svgGuideH.setAttribute('y2', c.y);
+  }
 }
 
 function enterBrandEdit() {
-  if (!model || !brandPivot) return;
-  if (!state.brand.visible) {
-    state.brand.visible = true;
+  if (!model || !activeBrandPivot()) return;
+  if (!state.brandShared.visible) {
+    state.brandShared.visible = true;
     syncBrandUI();
     applyBrandPlacement();
   }
@@ -1532,6 +1755,8 @@ function exitBrandEdit(revert = false) {
   if (!editingBrand) return;
   editingBrand = false;
   brandDrag = null;
+  setRotateSnapFeedback(false);
+  setCenterSnapFeedback(false, false);
   brandEditor.hidden = true;
   brandEditBtn.setAttribute('aria-pressed', 'false');
   brandEditInline.setAttribute('aria-pressed', 'false');
@@ -1554,30 +1779,53 @@ beRedoBtn.addEventListener('click', () => {
   brandHistoryIndex++;
   applyBrandTransform(brandHistory[brandHistoryIndex]);
 });
-beResetBtn.addEventListener('click', () => {
-  state.brand.lengthCm = DEFAULT_BRAND.lengthCm;
-  state.brand.heightCm = DEFAULT_BRAND.heightCm;
-  state.brand.aspect = DEFAULT_BRAND.aspect;
-  state.brand.offsetX = 0;
-  state.brand.offsetY = 0;
-  state.brand.rotationDeg = 0;
-  state.brand.flipX = false;
-  syncBrandUI();
-  updateBrandGeometry();
+function resetSideTransform(side) {
+  const b = state.brandFaces[side];
+  b.lengthCm = DEFAULT_BRAND_FACE.lengthCm;
+  b.heightCm = DEFAULT_BRAND_FACE.heightCm;
+  b.aspect = DEFAULT_BRAND_FACE.aspect;
+  b.offsetX = 0;
+  b.offsetY = 0;
+  b.rotationDeg = 0;
+  b.flipX = false;
+  b.uniform = false;
+}
+
+function centerBrandActive() {
+  const sides = state.brandShared.linkMove ? ['front', 'back'] : [state.brandSide];
+  for (const side of sides) {
+    state.brandFaces[side].offsetX = 0;
+    state.brandFaces[side].offsetY = 0;
+  }
+  setCenterSnapFeedback(true, true, true);
+  applyBrandPlacement();
   updateBrandOverlay();
   pushBrandHistory();
-});
-beFlipBtn.addEventListener('click', () => {
-  state.brand.flipX = !state.brand.flipX;
+}
+
+beResetBtn.addEventListener('click', () => {
+  const sides = state.brandShared.linkMove ? ['front', 'back'] : [state.brandSide];
+  for (const side of sides) resetSideTransform(side);
+  setCenterSnapFeedback(false, false);
+  setRotateSnapFeedback(false);
+  syncBrandUI();
+  updateBrandGeometry();
+  renderBrandTexture('front');
+  renderBrandTexture('back');
   applyBrandPlacement();
   updateBrandOverlay();
   pushBrandHistory();
 });
+beFlipBtn.addEventListener('click', () => {
+  const sides = state.brandShared.linkMove ? ['front', 'back'] : [state.brandSide];
+  for (const side of sides) state.brandFaces[side].flipX = !state.brandFaces[side].flipX;
+  applyBrandPlacement();
+  updateBrandOverlay();
+  pushBrandHistory();
+});
+beCenterBtn.addEventListener('click', centerBrandActive);
 beCancelBtn.addEventListener('click', () => exitBrandEdit(true));
 beDoneBtn.addEventListener('click', () => exitBrandEdit(false));
-window.addEventListener('keydown', (e) => {
-  if (editingBrand && e.key === 'Escape') exitBrandEdit(true);
-});
 
 // 在画布上直接点击品牌贴片也可进入编辑
 const brandRaycaster = new THREE.Raycaster();
@@ -1595,7 +1843,15 @@ renderer.domElement.addEventListener('click', (e) => {
     -((e.clientY - rect.top) / rect.height) * 2 + 1
   );
   brandRaycaster.setFromCamera(ndc, camera);
-  if (brandRaycaster.intersectObjects([brandFront, brandBack], false).length) enterBrandEdit();
+  const targets = [];
+  if (brandFront && brandFront.visible) targets.push(brandFront);
+  if (state.brandShared.doubleSided && brandBack && brandBack.visible) targets.push(brandBack);
+  const hits = brandRaycaster.intersectObjects(targets, false);
+  if (hits.length) {
+    // 点击哪一面就切换到哪一面的编辑，方便分别调整两面
+    switchBrandSide(hits[0].object === brandBack ? 'back' : 'front');
+    enterBrandEdit();
+  }
 });
 
 // 选框交互：拖动内部移动 / 8 个控制点缩放 / 顶部圆点旋转
@@ -1620,6 +1876,8 @@ brandEditorSvg.addEventListener('pointerdown', (ev) => {
     type: handleId ? 'scale' : isRotate ? 'rotate' : 'move',
     handle: handleId ? BRAND_HANDLES.find((h) => h.id === handleId) : null,
     start: captureBrandTransform(),
+    startSide: state.brandSide,
+    linked: state.brandShared.linkMove,
     startPointer: { x: px, y: py },
     startAngle: Math.atan2(py - C.y, px - C.x),
     ax, ay, det
@@ -1635,7 +1893,10 @@ brandEditorSvg.addEventListener('pointermove', (ev) => {
   const py = ev.clientY - rect.top;
   const dx = px - brandDrag.startPointer.x;
   const dy = py - brandDrag.startPointer.y;
-  const s = brandDrag.start;
+  const side = brandDrag.startSide;
+  const other = OTHER_SIDE(side);
+  const s = brandDrag.start.sides[side];
+  const so = brandDrag.start.sides[other];
 
   if (brandDrag.type === 'rotate') {
     const C = brandLocalToScreen(0, 0);
@@ -1647,7 +1908,8 @@ brandEditorSvg.addEventListener('pointermove', (ev) => {
     const rotSign = (brandDrag.det < 0 ? -1 : 1) * (s.flipX ? -1 : 1);
     const raw = s.rotationDeg + rotSign * delta * 180 / Math.PI;
     const snap = snapRotationAngle(raw);
-    state.brand.rotationDeg = snap.value;
+    state.brandFaces[side].rotationDeg = snap.value;
+    if (brandDrag.linked) state.brandFaces[other].rotationDeg = round2(so.rotationDeg + (snap.value - s.rotationDeg));
     setRotateSnapFeedback(snap.snapped, snap.normalized);
     applyBrandPlacement();
     updateBrandOverlay();
@@ -1660,17 +1922,39 @@ brandEditorSvg.addEventListener('pointermove', (ev) => {
   const dv = (ax.x * dy - ax.y * dx) / det; // 沿品牌局部 Y 轴的位移（cm）
 
   if (brandDrag.type === 'move') {
-    state.brand.offsetX = round2(s.offsetX + du);
-    state.brand.offsetY = round2(s.offsetY + dv);
+    let nx = s.offsetX + du;
+    let ny = s.offsetY + dv;
+    // 仅当「朝中心移动」且进入阈值时吸合，避免从中心向外微调时被粘住
+    const snapX = Math.abs(nx) <= CENTER_SNAP_CM && Math.abs(nx) < Math.abs(s.offsetX);
+    const snapY = Math.abs(ny) <= CENTER_SNAP_CM && Math.abs(ny) < Math.abs(s.offsetY);
+    if (snapX) nx = 0;
+    if (snapY) ny = 0;
+    nx = round2(nx);
+    ny = round2(ny);
+    state.brandFaces[side].offsetX = nx;
+    state.brandFaces[side].offsetY = ny;
+    if (brandDrag.linked) {
+      state.brandFaces[other].offsetX = round2(so.offsetX + (nx - s.offsetX));
+      state.brandFaces[other].offsetY = round2(so.offsetY + (ny - s.offsetY));
+    }
+    setCenterSnapFeedback(snapX, snapY);
     applyBrandPlacement();
     updateBrandOverlay();
   } else if (brandDrag.type === 'scale') {
     const h = brandDrag.handle;
     // 每次从起始快照重新计算，避免累加误差；等比例开启时自动同步另一轴
-    Object.assign(state.brand, s);
+    Object.assign(state.brandFaces[side], s);
     const newL = h.sx !== 0 ? Math.max(MIN_CM, s.lengthCm + h.sx * 2 * du) : s.lengthCm;
     const newH = h.sy !== 0 ? Math.max(MIN_CM, s.heightCm + h.sy * 2 * dv) : s.heightCm;
     setBrandDimensionPair(newL, newH);
+    if (brandDrag.linked) {
+      const cur = state.brandFaces[side];
+      Object.assign(state.brandFaces[other], {
+        lengthCm: cur.lengthCm, heightCm: cur.heightCm,
+        uniform: cur.uniform, aspect: cur.aspect
+      });
+      syncBrandDimLimits();
+    }
     updateBrandOverlay();
   }
 });
@@ -1696,9 +1980,9 @@ function setRotateSnapFeedback(isSnapped, normalized = 0) {
 
 function endBrandDrag(ev) {
   if (!brandDrag) return;
-  const wasRotate = brandDrag.type === 'rotate';
   brandDrag = null;
-  if (wasRotate) setRotateSnapFeedback(false);
+  setRotateSnapFeedback(false);
+  setCenterSnapFeedback(false, false);
   if (ev && brandEditorSvg.hasPointerCapture(ev.pointerId)) brandEditorSvg.releasePointerCapture(ev.pointerId);
   pushBrandHistory();
 }
@@ -1746,12 +2030,25 @@ function resetAll() {
 
   logoImage = null;
   logoOriginalSrc = '';
+  processedLogoCanvas = null;
   processedLogoKey = '';
+  saveActiveLogoRefs();
   logoFile.value = '';
   logoPreview.hidden = true;
-  state.brand = { ...DEFAULT_BRAND };
+  faceLogos.front = { image: null, originalSrc: '', processedCanvas: null, processedKey: '' };
+  faceLogos.back = { image: null, originalSrc: '', processedCanvas: null, processedKey: '' };
+  state.brandFaces.front = { ...DEFAULT_BRAND_FACE };
+  state.brandFaces.back = { ...DEFAULT_BRAND_FACE };
+  state.brandSide = 'front';
+  state.brandShared = { visible: false, doubleSided: true, linkMove: false };
+  state.brand = state.brandFaces.front;
+  backInitialized = false;
+  syncActiveLogoRefs();
   syncBrandUI();
-  renderBrandTexture();
+  updateLogoPreview();
+  renderBrandTexture('front');
+  renderBrandTexture('back');
+  applyBrandPlacement();
 
   state.palette = RAL_COLORS.map((c) => ({ ...c }));
   ralSearch.value = '';
@@ -1834,6 +2131,7 @@ renderer.setAnimationLoop(() => {
     firstFrameRendered = true;
     window.__SCENE_READY__ = true;
     if (bootTip) bootTip.remove();
+    maybeAutoOpenTutorial();
   }
 });
 
@@ -1859,7 +2157,211 @@ new ResizeObserver(handleResize).observe(viewer);
 window.addEventListener('resize', handleResize);
 
 // ------------------------------------------------------------
-// 15. 验收/调试钩子
+// 15. 全局快捷键（互不冲突，避开浏览器保留组合键）
+// ------------------------------------------------------------
+const SHORTCUTS = [
+  { keys: 'E', label: '进入 / 退出「字体 / LOGO」画布编辑' },
+  { keys: 'Enter', label: '完成当前画布编辑' },
+  { keys: 'Esc', label: '取消当前编辑 / 关闭教程' },
+  { keys: 'Ctrl / ⌘ + Z', label: '撤销（画布编辑中）' },
+  { keys: 'Ctrl / ⌘ + Shift + Z', label: '重做（画布编辑中）' },
+  { keys: 'F', label: '正面复位视角' },
+  { keys: 'R', label: '自动旋转 开 / 关' },
+  { keys: 'H', label: '品牌显示 / 隐藏' },
+  { keys: 'B', label: '双面显示 开 / 关' },
+  { keys: 'L', label: '两面位置联动 开 / 关' },
+  { keys: 'C', label: '当前面居中对齐（编辑中）' },
+  { keys: '方向键', label: '微调位置 0.5 cm（编辑中）' },
+  { keys: 'Shift + 方向键', label: '微调位置 2 cm（编辑中）' },
+  { keys: '? / F1', label: '打开操作教程与快捷键' }
+];
+
+function isTypingTarget(el) {
+  if (!el) return false;
+  return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable;
+}
+
+window.addEventListener('keydown', (e) => {
+  const modalOpen = !tutorialModal.hidden;
+  if (e.key === 'Escape') {
+    if (modalOpen) { e.preventDefault(); closeTutorial(false); return; }
+    if (editingBrand) { e.preventDefault(); exitBrandEdit(true); }
+    return;
+  }
+  if (e.key === '?' || e.key === 'F1') {
+    e.preventDefault();
+    openTutorial();
+    return;
+  }
+  if (modalOpen || isTypingTarget(document.activeElement)) return;
+
+  const mod = e.ctrlKey || e.metaKey;
+  const k = e.key.toLowerCase();
+  if (mod && k === 'z') {
+    if (!editingBrand) return;
+    e.preventDefault();
+    if (e.shiftKey) beRedoBtn.click();
+    else beUndoBtn.click();
+    return;
+  }
+  if (mod && k === 'y') {
+    if (!editingBrand) return;
+    e.preventDefault();
+    beRedoBtn.click();
+    return;
+  }
+  if (mod || e.altKey) return; // 不拦截其他浏览器快捷键
+
+  if (k === 'enter' && editingBrand) { e.preventDefault(); beDoneBtn.click(); return; }
+  if (k === 'e') { e.preventDefault(); editingBrand ? exitBrandEdit(false) : enterBrandEdit(); return; }
+  if (k === 'f') { e.preventDefault(); frontViewBtn.click(); return; }
+  if (k === 'r') { e.preventDefault(); autoRotateBtn.click(); return; }
+  if (k === 'h') { e.preventDefault(); brandToggle.click(); return; }
+  if (k === 'b') { e.preventDefault(); brandDoubleToggle.click(); return; }
+  if (k === 'l') {
+    if (!state.brandShared.doubleSided) return;
+    e.preventDefault();
+    brandLinkToggle.click();
+    return;
+  }
+  if (k === 'c' && editingBrand) { e.preventDefault(); centerBrandActive(); return; }
+  if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k) && editingBrand) {
+    e.preventDefault();
+    const step = e.shiftKey ? 2 : 0.5;
+    const dx = k === 'arrowleft' ? -step : k === 'arrowright' ? step : 0;
+    const dy = k === 'arrowup' ? step : k === 'arrowdown' ? -step : 0;
+    const sides = state.brandShared.linkMove ? ['front', 'back'] : [state.brandSide];
+    for (const side of sides) {
+      const b = state.brandFaces[side];
+      const nx = round2(b.offsetX + dx);
+      const ny = round2(b.offsetY + dy);
+      b.offsetX = Math.abs(nx) <= CENTER_SNAP_CM && Math.abs(nx) < Math.abs(b.offsetX) ? 0 : nx;
+      b.offsetY = Math.abs(ny) <= CENTER_SNAP_CM && Math.abs(ny) < Math.abs(b.offsetY) ? 0 : ny;
+    }
+    setCenterSnapFeedback(state.brand.offsetX === 0 && Math.abs(dx) > 0, state.brand.offsetY === 0 && Math.abs(dy) > 0);
+    applyBrandPlacement();
+    updateBrandOverlay();
+    pushBrandHistory();
+  }
+});
+
+// ------------------------------------------------------------
+// 16. 分步操作教程（首次进入自动弹出，可跳过，随时从顶部按钮调出）
+// ------------------------------------------------------------
+const tutorialModal = document.getElementById('tutorial-modal');
+const tutorialKicker = document.getElementById('tutorial-kicker');
+const tutorialDesc = document.getElementById('tutorial-desc');
+const tutorialExtra = document.getElementById('tutorial-extra');
+const tutorialPrevBtn = document.getElementById('tutorial-prev');
+const tutorialNextBtn = document.getElementById('tutorial-next');
+const tutorialSkipBtn = document.getElementById('tutorial-skip');
+const tutorialCloseBtn = document.getElementById('tutorial-close');
+const tutorialDontShow = document.getElementById('tutorial-dont-show');
+const TUTORIAL_STORAGE_KEY = 'guardrail_tutorial_seen';
+
+const TUTORIAL_STEPS = [
+  {
+    title: '调整产品尺寸',
+    target: '#group-size',
+    desc: '右侧面板顶部是「尺寸参数」。\n① 拖动滑块或直接在数值框输入厘米数，可单独调整长度、宽度、高度；\n② 上方「等比例」开关打开后，三项按同一倍数同步缩放；\n③ 点「部件细节 · 精细调整」还能展开面板高度、离地高度、圆管粗细、圆弧半径等 10 项细部参数（最小 1 mm）。'
+  },
+  {
+    title: '配色、色卡与产品工艺',
+    target: '#group-color',
+    desc: '① 黑 / 白 / 金预设与「产品颜色」按钮作用于整个产品；\n② 展开「导入色卡 · RAL 色号」可按色号搜索并一键应用，也支持上传自己的色卡图；\n③「边框颜色」「面板颜色」可分别微调两个部件；\n④「产品工艺」中的金属度、粗糙度、透明度作用于整个产品，预览区带实时光影。'
+  },
+  {
+    title: '品牌标识：双面与正反面独立',
+    target: '#brand-expand',
+    desc: '展开「品牌标识 · 字体 / LOGO」并打开「显示」：\n① 输入中英文标识或上传自己的 LOGO，可设置字体（支持读取本机字体）、字重、颜色与最外围长宽，并可锁定等比例；\n② 打开「双面」后，可切换「正面 / 背面」分别设置不同的文字或 LOGO；\n③「两面位置联动」默认关闭，移动一面时另一面不会跟着动；需要同步时再打开联动，或用「将当前面复制到另一面」。'
+  },
+  {
+    title: '像 PS 一样直接在预览里调整',
+    target: '#brand-edit-btn',
+    desc: '点画布左下「编辑字体/LOGO」（或按 E，也可以直接点击面板上的品牌）进入自由变换：\n① 拖动框内移动，拖四角等比缩放，拖边中点单轴缩放，拖上方圆点旋转；\n② 旋转接近 0° / 90° / 180° / 270° / 360° 会自动磁吸正位；\n③ 移动接近可印区域中心会自动磁吸居中，也可点工具栏 ⊕ 一键居中；\n④ 底部小工具栏支持撤销、重做、重置变换、水平翻转、取消、完成。'
+  },
+  {
+    title: '视角、自动旋转与快捷键',
+    target: '#front-view-btn',
+    desc: '①「正面复位」一键把视角对准模型正面（F）；\n②「自动旋转」自由开关绕模型旋转展示（R）；\n③「水平旋转」滑块可转到背面查看双面效果；\n④ 按 ? 或 F1 随时调出本教程，下一页是完整快捷键清单。'
+  },
+  {
+    title: '快捷键速查',
+    target: '#tutorial-btn',
+    desc: '以下快捷键互不冲突，输入框内输入文字时自动暂停响应；按 ? 或 F1 可随时再次查看。',
+    shortcuts: true
+  }
+];
+
+let tutorialIndex = 0;
+let tutorialHighlightEl = null;
+
+function renderTutorialStep() {
+  const step = TUTORIAL_STEPS[tutorialIndex];
+  tutorialKicker.textContent = `新手引导 · ${tutorialIndex + 1} / ${TUTORIAL_STEPS.length}`;
+  tutorialDesc.textContent = step.desc;
+  tutorialExtra.innerHTML = step.shortcuts
+    ? '<div class="tutorial-shortcut-grid">' + SHORTCUTS.map((s) =>
+        `<div class="tutorial-shortcut-row"><span>${s.label}</span><kbd>${s.keys}</kbd></div>`).join('') + '</div>'
+    : `<div class="tutorial-card__tip">小提示：按 <strong>E</strong> 进入画布直接编辑，按 <strong>C</strong> 一键居中，按 <strong>?</strong> 查看全部快捷键。</div>`;
+  tutorialPrevBtn.disabled = tutorialIndex === 0;
+  tutorialNextBtn.textContent = tutorialIndex === TUTORIAL_STEPS.length - 1 ? '完成' : '下一步';
+
+  if (tutorialHighlightEl) tutorialHighlightEl.classList.remove('tutorial-highlight');
+  const target = step.target ? document.querySelector(step.target) : null;
+  if (target) {
+    tutorialHighlightEl = target;
+    target.classList.add('tutorial-highlight');
+    if (target.scrollIntoView) target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  } else {
+    tutorialHighlightEl = null;
+  }
+}
+
+let tutorialAutoPending = false;
+function maybeAutoOpenTutorial() {
+  if (tutorialAutoPending && window.__SCENE_READY__) {
+    tutorialAutoPending = false;
+    openTutorial(0);
+  }
+}
+
+function openTutorial(index = 0) {
+  tutorialAutoPending = false;
+  tutorialIndex = Math.max(0, Math.min(TUTORIAL_STEPS.length - 1, index));
+  tutorialModal.hidden = false;
+  renderTutorialStep();
+}
+
+function closeTutorial(skip = false) {
+  tutorialModal.hidden = true;
+  if (tutorialHighlightEl) tutorialHighlightEl.classList.remove('tutorial-highlight');
+  tutorialHighlightEl = null;
+  try {
+    if (skip || tutorialDontShow.checked) localStorage.setItem(TUTORIAL_STORAGE_KEY, '1');
+  } catch { /* 隐私模式下忽略存储失败 */ }
+}
+
+document.getElementById('tutorial-btn').addEventListener('click', () => openTutorial(0));
+tutorialPrevBtn.addEventListener('click', () => {
+  if (tutorialIndex > 0) { tutorialIndex--; renderTutorialStep(); }
+});
+tutorialNextBtn.addEventListener('click', () => {
+  if (tutorialIndex < TUTORIAL_STEPS.length - 1) { tutorialIndex++; renderTutorialStep(); }
+  else closeTutorial(false);
+});
+tutorialSkipBtn.addEventListener('click', () => closeTutorial(true));
+tutorialCloseBtn.addEventListener('click', () => closeTutorial(true));
+tutorialModal.querySelector('[data-tutorial-close]').addEventListener('click', () => closeTutorial(true));
+
+// 首次进入网页、首帧渲染成功后自动弹出；跳过或勾选「不再自动弹出」后不再打扰
+try {
+  tutorialAutoPending = localStorage.getItem(TUTORIAL_STORAGE_KEY) !== '1';
+  if (window.__SCENE_READY__) maybeAutoOpenTutorial();
+} catch { /* localStorage 不可用时仍可手动打开教程 */ }
+
+// ------------------------------------------------------------
+// 17. 验收/调试钩子
 // ------------------------------------------------------------
 window.__guardrailDebug = {
   getState() {
@@ -1886,7 +2388,22 @@ window.__guardrailDebug = {
       shadows: renderer.shadowMap.enabled,
       paletteCount: state.palette.length,
       ralSwatches: ralGrid.querySelectorAll('.ral-swatch').length,
-      brand: { ...state.brand, logoLoaded: !!logoImage, hasTexture: !!brandTexture, planeCount: brandGroup ? brandGroup.children.length : 0, backVisible: brandBack ? brandBack.visible : null },
+      brand: {
+        ...state.brand,
+        shared: { ...state.brandShared },
+        activeSide: state.brandSide,
+        faceOffsets: {
+          front: { x: state.brandFaces.front.offsetX, y: state.brandFaces.front.offsetY, rotationDeg: state.brandFaces.front.rotationDeg, en: state.brandFaces.front.en, mode: state.brandFaces.front.mode },
+          back: { x: state.brandFaces.back.offsetX, y: state.brandFaces.back.offsetY, rotationDeg: state.brandFaces.back.rotationDeg, en: state.brandFaces.back.en, mode: state.brandFaces.back.mode }
+        },
+        textures: { front: !!brandTextures.front, back: !!brandTextures.back },
+        logoLoaded: !!logoImage,
+        backLogoLoaded: !!faceLogos.back.image,
+        planeCount: brandGroup ? brandGroup.children.length : 0,
+        backVisible: brandBack ? brandBack.visible : null
+      },
+      centerSnap: { ...centerSnapState },
+      panelCenterPx: panelCenterToScreen(),
       brandOuterCm: brandFront
         ? {
             length: round2(brandFront.geometry.parameters.width * 100),
@@ -1898,7 +2415,7 @@ window.__guardrailDebug = {
       brandContentBBoxPx: lastBrandBBoxPx,
       brandEditing: editingBrand,
       brandDragDet: brandDrag ? brandDrag.det : null,
-      brandBasis: brandPivot
+      brandBasis: activeBrandPlane()
         ? (() => {
             const C = brandLocalToScreen(0, 0);
             const Px = brandLocalToScreen(1, 0);
