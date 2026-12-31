@@ -2000,3 +2000,121 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- 部件选择器（点哪里改哪里） ---------- */
+.part-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.part-picker__label {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.part-tabs {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--radius);
+  background: #eceef1;
+}
+
+.part-tab {
+  height: 28px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.part-tab:hover {
+  color: var(--ink);
+}
+
+.part-tab.is-active {
+  background: #fff;
+  color: var(--accent);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+}
+
+.part-picker__hint {
+  margin: 0 0 8px;
+}
+
+/* ---------- LOD 精度徽标 ---------- */
+.lod-badge {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--ink-2);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.lod-badge::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #9aa3ad;
+}
+
+.lod-badge[data-level="high"] { color: #1f7a4d; border-color: #bfe3cf; }
+.lod-badge[data-level="high"]::before { background: #2eaa6c; }
+.lod-badge[data-level="mid"] { color: #8a6a1d; border-color: #ead9b0; }
+.lod-badge[data-level="mid"]::before { background: #d4af37; }
+.lod-badge[data-level="low"] { color: #6b7280; border-color: var(--line); }
+.lod-badge[data-level="low"]::before { background: #9aa3ad; }
+.lod-badge.is-loading::before { background: var(--bronze); animation: lod-blink 0.8s ease-in-out infinite alternate; }
+
+@keyframes lod-blink {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+
+@media (max-width: 768px) {
+  .lod-badge {
+    top: 10px;
+    right: 10px;
+    font-size: 10px;
+    padding: 4px 8px;
+  }
+
+  .part-tab {
+    height: 34px;
+    font-size: 13px;
+  }
+}
+
+.colors.part-flash {
+  animation: part-flash 0.4s ease;
+}
+
+@keyframes part-flash {
+  0% { box-shadow: 0 0 0 0 rgba(212, 175, 55, 0.45); }
+  100% { box-shadow: 0 0 0 6px rgba(212, 175, 55, 0); }
+}

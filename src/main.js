@@ -22,6 +22,23 @@ import { RAL_COLORS } from './ral-colors.js';
 // ------------------------------------------------------------
 const MODEL_URL = new URL('../models/护栏.glb', import.meta.url).href;
 
+// LOD 三档模型：由 Blender Decimate 按 20000 / 10000 / 5000 面导出并 Draco 压缩
+const LOD_LEVELS = {
+  high: { label: '高模', tris: 20000, url: new URL('../models/high.glb', import.meta.url).href },
+  mid:  { label: '中模', tris: 10000, url: new URL('../models/mid.glb', import.meta.url).href },
+  low:  { label: '低模', tris: 5000,  url: new URL('../models/low.glb', import.meta.url).href }
+};
+// 归一化相机距离 = 相机到模型中心距离 / 当前模型包围球半径
+// 默认取景约 3.08：≤3.5 高模，3.5–6.0 中模，>6.0 低模（带 0.15 迟滞防抖）
+const LOD_HIGH_MAX = 3.5;
+const LOD_FAR_MIN = 6.0;
+const LOD_HYSTERESIS = 0.15;
+const LOD_FADE_MS = 220;
+
+// 部件高亮颜色（选中部件时添加自发光）
+const HIGHLIGHT_COLOR = new THREE.Color('#d4af37');
+const HIGHLIGHT_INTENSITY = 0.38;
+
 const FRAME_MATERIAL_NAME = 'box_frame';
 const BODY_MATERIAL_NAME = 'box_body';
 const DEFAULT_FRAME_COLOR = '#1a1a1a';
@@ -116,6 +133,9 @@ const detailToggle = document.getElementById('detail-toggle');
 const detailParams = document.getElementById('detail-params');
 const ratioValue = document.getElementById('ratio-value');
 const colorOptions = document.getElementById('color-options');
+const partTabs = document.getElementById('part-tabs');
+const partHint = document.getElementById('part-hint');
+const lodBadge = document.getElementById('lod-badge');
 const frameColorInput = document.getElementById('frame-color-input');
 const frameColorHex = document.getElementById('frame-color-hex');
 const bodyColorInput = document.getElementById('body-color-input');
@@ -548,6 +568,7 @@ const state = {
   roughness: DEFAULT_ROUGHNESS,
   opacity: DEFAULT_OPACITY,
   rotationDeg: DEFAULT_ROTATION_DEG,
+  selectedPart: 'frame',           // 当前选中部件：'frame' 边框/底座 | 'body' 面板
   palette: RAL_COLORS.map((c) => ({ ...c })), // 内置 RAL 色卡 + 用户导入的色卡
   // 正反面各一份独立配置；state.brand 始终指向当前编辑面的那份
   brandFaces: {
@@ -561,12 +582,30 @@ const state = {
 state.brand = state.brandFaces.front;
 
 let model = null;          // 根节点：挂 glbGroup、paramGroup、brandGroup
-let glbGroup = null;
+let glbGroup = null;       // 当前 LOD 场景的容器（同一时刻只保留一档，切换时释放旧模型）
 let paramGroup = null;
-let frameMaterials = [];
-let bodyMaterials = [];
+let frameMaterials = [];   // 当前生效 LOD 场景的边框材质
+let bodyMaterials = [];    // 当前生效 LOD 场景的面板材质
+let paramFrameMaterial = null; // 参数化重建专用材质（与 LOD 材质分离，避免切换 LOD 时被释放）
+let paramBodyMaterial = null;
 let firstFrameRendered = false;
 let paramDirty = true;
+let baseModelRadius = 0;   // 基准模型包围球半径（用于归一化相机距离判断 LOD）
+
+// LOD 运行态：记录当前档位、加载中档位、淡化过渡与资源释放统计
+const lodState = {
+  active: null,
+  desired: 'high',
+  loading: null,
+  norm: 3,
+  token: 0,
+  scene: null,
+  fade: null,
+  loadedScenes: 0,
+  disposedScenes: 0,
+  disposedResources: 0,
+  currentTris: 0
+};
 
 // 品牌相关运行态：正反面各自拥有 pivot / 平面 / 材质 / 纹理
 let brandGroup = null;
@@ -617,8 +656,20 @@ function disposeParamGroup() {
   paramGroup.clear();
 }
 
+// 参数化几何专用材质：与 LOD 场景材质解耦，切换/释放 LOD 时不会影响参数化模式
+function ensureParamMaterials() {
+  if (!paramFrameMaterial) {
+    paramFrameMaterial = new THREE.MeshStandardMaterial({ name: FRAME_MATERIAL_NAME, metalness: state.metalness, roughness: state.roughness });
+    paramBodyMaterial = new THREE.MeshStandardMaterial({ name: BODY_MATERIAL_NAME, metalness: state.metalness, roughness: state.roughness });
+    paramFrameMaterial.color.set(state.frameColor);
+    paramBodyMaterial.color.set(state.bodyColor);
+  }
+  return { frame: paramFrameMaterial, body: paramBodyMaterial };
+}
+
 function rebuildParamGeometry() {
-  if (!paramGroup || frameMaterials.length === 0 || bodyMaterials.length === 0) return;
+  if (!paramGroup) return;
+  ensureParamMaterials();
   disposeParamGroup();
 
   const d = state.detailCm;
@@ -668,9 +719,9 @@ function rebuildParamGeometry() {
   panelGeo.translate(0, panelClearance + panelH / 2, 0);
 
   const meshes = [
-    new THREE.Mesh(baseGeo, frameMaterials[0]),
-    new THREE.Mesh(tubeGeo, frameMaterials[0]),
-    new THREE.Mesh(panelGeo, bodyMaterials[0])
+    new THREE.Mesh(baseGeo, paramFrameMaterial),
+    new THREE.Mesh(tubeGeo, paramFrameMaterial),
+    new THREE.Mesh(panelGeo, paramBodyMaterial)
   ];
   for (const mesh of meshes) {
     mesh.castShadow = true;
@@ -1274,6 +1325,7 @@ function applyModelState() {
     // 接触阴影随底座尺寸与整体缩放同步变化
     contactShadow.scale.set((state.detailCm.baseLength / 120) * sx, (state.detailCm.baseWidth / 25) * sz, 1);
     fitCameraToModel();
+    if (!parametric) updateLodForDistance(performance.now(), true);
   }
 
   if (state.uniform) {
@@ -1341,35 +1393,39 @@ autoRotateBtn.addEventListener('click', () => {
 // 10. 颜色与材质工艺
 // ------------------------------------------------------------
 function allProductMaterials() {
-  return [...new Set([...frameMaterials, ...bodyMaterials])];
+  const extra = [];
+  if (paramFrameMaterial) extra.push(paramFrameMaterial);
+  if (paramBodyMaterial) extra.push(paramBodyMaterial);
+  return [...new Set([...frameMaterials, ...bodyMaterials, ...extra])];
 }
 
 function applyFrameColor(hex) {
   state.frameColor = hex;
   for (const mat of frameMaterials) mat.color.set(hex);
+  if (paramFrameMaterial) paramFrameMaterial.color.set(hex);
   frameColorInput.value = hex;
   frameColorHex.textContent = hex.toUpperCase();
-  setActiveColorButton(hex);
-  setActiveRalSwatch(hex);
+  refreshColorSelectionUI();
 }
 
 function applyBodyColor(hex) {
   state.bodyColor = hex;
   for (const mat of bodyMaterials) mat.color.set(hex);
+  if (paramBodyMaterial) paramBodyMaterial.color.set(hex);
   bodyColorInput.value = hex;
   bodyColorHex.textContent = hex.toUpperCase();
-  setActiveRalSwatch(hex);
+  refreshColorSelectionUI();
 }
 
-// 产品颜色预设 / RAL 色卡：作用于整个产品（边框 + 面板）
-function applyProductColor(hex) {
-  state.frameColor = hex;
-  state.bodyColor = hex;
-  for (const mat of allProductMaterials()) mat.color.set(hex);
-  frameColorInput.value = hex;
-  frameColorHex.textContent = hex.toUpperCase();
-  bodyColorInput.value = hex;
-  bodyColorHex.textContent = hex.toUpperCase();
+// 预设颜色 / RAL 色卡：只作用于当前选中部件
+function applySelectedPartColor(hex) {
+  if (state.selectedPart === 'body') applyBodyColor(hex);
+  else applyFrameColor(hex);
+}
+
+// 颜色预设与色卡的高亮状态跟随「当前选中部件」的颜色
+function refreshColorSelectionUI() {
+  const hex = state.selectedPart === 'body' ? state.bodyColor : state.frameColor;
   setActiveColorButton(hex);
   setActiveRalSwatch(hex);
 }
@@ -1384,17 +1440,65 @@ function setActiveColorButton(hex) {
 }
 
 function setActiveRalSwatch(hex) {
-  const bothSame = state.frameColor.toLowerCase() === state.bodyColor.toLowerCase();
   for (const btn of ralGrid.querySelectorAll('.ral-swatch')) {
-    const active = bothSame && btn.dataset.color.toLowerCase() === hex.toLowerCase();
+    const active = btn.dataset.color.toLowerCase() === hex.toLowerCase();
     btn.classList.toggle('is-active', active);
   }
 }
 
+// ---------- 部件选择与高亮（点哪里改哪里） ----------
+const PART_LABELS = { frame: '边框 / 底座', body: '面板（箱体）' };
+
+function applyPartHighlight() {
+  const active = state.selectedPart;
+  const mark = (mats, on) => {
+    for (const mat of mats) {
+      if (!mat || !mat.emissive) continue;
+      if (on) {
+        mat.emissive.copy(HIGHLIGHT_COLOR);
+        mat.emissiveIntensity = HIGHLIGHT_INTENSITY;
+      } else {
+        mat.emissive.setRGB(0, 0, 0);
+        mat.emissiveIntensity = 1;
+      }
+    }
+  };
+  mark(frameMaterials, active === 'frame');
+  mark(bodyMaterials, active === 'body');
+  if (paramFrameMaterial) mark([paramFrameMaterial], active === 'frame');
+  if (paramBodyMaterial) mark([paramBodyMaterial], active === 'body');
+}
+
+function selectPart(part, { silent = false } = {}) {
+  if (part !== 'frame' && part !== 'body') return;
+  state.selectedPart = part;
+  for (const tab of partTabs.querySelectorAll('.part-tab')) {
+    const active = tab.dataset.part === part;
+    tab.classList.toggle('is-active', active);
+    tab.setAttribute('aria-selected', active ? 'true' : 'false');
+  }
+  if (partHint) {
+    partHint.textContent = `当前选中：${PART_LABELS[part]}。颜色按钮与色卡只修改该部件，点击模型上的部件可切换。`;
+  }
+  applyPartHighlight();
+  refreshColorSelectionUI();
+  if (!silent) {
+    // 让「产品颜色」区域轻微反馈，提示当前改的是哪个部件
+    colorOptions.classList.remove('part-flash');
+    void colorOptions.offsetWidth;
+    colorOptions.classList.add('part-flash');
+  }
+}
+
+partTabs.addEventListener('click', (event) => {
+  const tab = event.target.closest('.part-tab');
+  if (tab) selectPart(tab.dataset.part);
+});
+
 colorOptions.addEventListener('click', (event) => {
   const btn = event.target.closest('.color-btn');
   if (!btn) return;
-  applyProductColor(btn.dataset.color);
+  applySelectedPartColor(btn.dataset.color);
 });
 
 frameColorInput.addEventListener('input', () => applyFrameColor(frameColorInput.value.toLowerCase()));
@@ -1418,7 +1522,7 @@ function renderRalGrid() {
     ralGrid.appendChild(btn);
   }
   ralCount.textContent = state.palette.length + ' 色';
-  setActiveRalSwatch(state.frameColor);
+  refreshColorSelectionUI();
 }
 
 ralToggle.addEventListener('click', () => {
@@ -1431,7 +1535,7 @@ ralSearch.addEventListener('input', renderRalGrid);
 ralGrid.addEventListener('click', (event) => {
   const btn = event.target.closest('.ral-swatch');
   if (!btn) return;
-  applyProductColor(btn.dataset.color);
+  applySelectedPartColor(btn.dataset.color);
 });
 
 importPaletteBtn.addEventListener('click', () => paletteFile.click());
@@ -1861,26 +1965,65 @@ viewer.addEventListener('pointerdown', (e) => {
   exitBrandEdit(false);
 });
 
+// 从射线命中结果解析部件：按命中面的材质名判断（box_frame → 边框，box_body → 面板）
+function getHitMaterial(hit) {
+  const mats = Array.isArray(hit.object.material) ? hit.object.material : [hit.object.material];
+  const idx = hit.face && Number.isInteger(hit.face.materialIndex) ? hit.face.materialIndex : 0;
+  return mats[idx] || mats[0] || null;
+}
+
+// 部件拾取：返回 'frame' | 'body' | null
+function pickPartAt(ndc) {
+  const root = activeGeometryRoot();
+  if (!root) return null;
+  const meshes = [];
+  root.traverse((obj) => {
+    if (obj.isMesh && obj.visible && obj.geometry) meshes.push(obj);
+  });
+  if (meshes.length === 0) return null;
+  brandRaycaster.setFromCamera(ndc, camera);
+  const hits = brandRaycaster.intersectObjects(meshes, false);
+  if (hits.length === 0) return null;
+  // 取最近的表面作为命中；边框与面板在边缘重叠时，边框在更外侧，距离相差很小则优先边框，避免点边框边缘误选成面板
+  const first = hits[0];
+  const firstMat = getHitMaterial(first);
+  const firstPart = firstMat?.name === BODY_MATERIAL_NAME ? 'body' : firstMat?.name === FRAME_MATERIAL_NAME ? 'frame' : null;
+  if (firstPart === 'frame') return 'frame';
+  const nearFrame = hits.find((h) => {
+    if (h.distance - first.distance > 0.02) return false;
+    return getHitMaterial(h)?.name === FRAME_MATERIAL_NAME;
+  });
+  if (firstPart === 'body') return nearFrame ? 'frame' : 'body';
+  return nearFrame ? 'frame' : null;
+}
+
 renderer.domElement.addEventListener('click', (e) => {
   if (editingBrand || !canvasDownPos) return;
   if (performance.now() - brandBlankExitAt < 400) return;
   if (Math.hypot(e.clientX - canvasDownPos.x, e.clientY - canvasDownPos.y) > 5) return;
-  if (!brandGroup || !brandGroup.visible) return;
   const rect = renderer.domElement.getBoundingClientRect();
   const ndc = new THREE.Vector2(
     ((e.clientX - rect.left) / rect.width) * 2 - 1,
     -((e.clientY - rect.top) / rect.height) * 2 + 1
   );
-  brandRaycaster.setFromCamera(ndc, camera);
-  const targets = [];
-  if (brandFront && brandFront.visible) targets.push(brandFront);
-  if (state.brandShared.doubleSided && brandBack && brandBack.visible) targets.push(brandBack);
-  const hits = brandRaycaster.intersectObjects(targets, false);
-  if (hits.length) {
-    // 点击哪一面就切换到哪一面的编辑，方便分别调整两面
-    switchBrandSide(hits[0].object === brandBack ? 'back' : 'front');
-    enterBrandEdit();
+
+  // 1) 优先处理品牌贴片：点击进入对应面的画布编辑
+  if (brandGroup && brandGroup.visible) {
+    brandRaycaster.setFromCamera(ndc, camera);
+    const targets = [];
+    if (brandFront && brandFront.visible) targets.push(brandFront);
+    if (state.brandShared.doubleSided && brandBack && brandBack.visible) targets.push(brandBack);
+    const hits = brandRaycaster.intersectObjects(targets, false);
+    if (hits.length) {
+      switchBrandSide(hits[0].object === brandBack ? 'back' : 'front');
+      enterBrandEdit();
+      return;
+    }
   }
+
+  // 2) 射线拾取模型部件：点哪个部件就选中哪个部件（随后颜色按钮只改它）
+  const part = pickPartAt(ndc);
+  if (part) selectPart(part);
 });
 
 // 选框交互：拖动内部移动 / 8 个控制点缩放 / 顶部圆点旋转
@@ -2051,6 +2194,7 @@ function resetAll() {
 
   state.frameColor = DEFAULT_FRAME_COLOR;
   state.bodyColor = DEFAULT_BODY_COLOR;
+  selectPart('frame', { silent: true });
   applyFrameColor(DEFAULT_FRAME_COLOR);
   applyBodyColor(DEFAULT_BODY_COLOR);
 
@@ -2093,7 +2237,7 @@ function resetAll() {
 
   state.palette = RAL_COLORS.map((c) => ({ ...c }));
   ralSearch.value = '';
-  ralStatus.textContent = '已按色卡图导入 RAL 色号，点击色块应用到整个产品';
+  ralStatus.textContent = '已按色卡图导入 RAL 色号，点击色块应用到当前选中部件';
   renderRalGrid();
 
   camera.position.copy(controls.target).addScaledVector(VIEW_DIR, 10);
@@ -2103,7 +2247,7 @@ function resetAll() {
 resetBtn.addEventListener('click', resetAll);
 
 // ------------------------------------------------------------
-// 12. 加载 GLB（Draco 解码器在本地 draco/）
+// 12. 加载 GLB（Draco）+ 三档 LOD（高 / 中 / 低模按相机距离自动切换）
 // ------------------------------------------------------------
 const dracoLoader = new DRACOLoader();
 dracoLoader.setDecoderPath('./draco/');
@@ -2111,48 +2255,307 @@ dracoLoader.setDecoderConfig({ type: 'wasm' });
 
 const loader = new GLTFLoader();
 loader.setDRACOLoader(dracoLoader);
-loader.load(
-  MODEL_URL,
-  (gltf) => {
-    model = new THREE.Group();
-    glbGroup = gltf.scene;
-    paramGroup = new THREE.Group();
-    paramGroup.name = 'ParametricGuardrail';
 
-    glbGroup.traverse((obj) => {
+function loadGLTF(url) {
+  return new Promise((resolve, reject) => {
+    loader.load(url, resolve, undefined, reject);
+  });
+}
+
+// 释放一个场景的几何体、材质与贴图（LOD 切换 / 旧模型下线时调用，避免内存泄漏）
+function disposeSceneResources(root) {
+  if (!root) return 0;
+  let count = 0;
+  root.traverse((obj) => {
+    if (!obj.isMesh) return;
+    if (obj.geometry) {
+      obj.geometry.dispose();
+      count++;
+    }
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const m of mats) {
+      if (!m) continue;
+      for (const key of Object.keys(m)) {
+        const v = m[key];
+        if (v && v.isTexture) v.dispose();
+      }
+      m.dispose();
+      count++;
+    }
+  });
+  return count;
+}
+
+function sceneMaterials(root) {
+  const mats = [];
+  if (!root) return mats;
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    const list = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of list) if (m) mats.push(m);
+  });
+  return mats;
+}
+
+// 每档 LOD 使用自己独立的一份材质：应用当前颜色与工艺，同时保证释放旧档位时不影响新档位
+function prepareLodScene(root) {
+  const transparent = state.opacity < 0.999;
+  root.traverse((obj) => {
+    if (!obj.isMesh) return;
+    obj.castShadow = true;
+    obj.receiveShadow = true;
+    if (Array.isArray(obj.material)) obj.material = obj.material.map((m) => (m ? m.clone() : m));
+    else if (obj.material) obj.material = obj.material.clone();
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mat of mats) {
+      if (!mat) continue;
+      if (mat.name === FRAME_MATERIAL_NAME) mat.color.set(state.frameColor);
+      else if (mat.name === BODY_MATERIAL_NAME) mat.color.set(state.bodyColor);
+      mat.metalness = state.metalness;
+      mat.roughness = state.roughness;
+      mat.opacity = state.opacity;
+      mat.transparent = transparent;
+      mat.depthWrite = !transparent;
+    }
+  });
+}
+
+// 重新收集当前激活 LOD 场景里的边框 / 面板材质，供颜色、工艺、高亮使用
+function applyMaterialsLookup() {
+  const frame = [];
+  const body = [];
+  if (lodState.scene) {
+    lodState.scene.traverse((obj) => {
       if (!obj.isMesh) return;
-      obj.castShadow = true;
-      obj.receiveShadow = true;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const mat of mats) {
         if (!mat) continue;
-        if (mat.name === FRAME_MATERIAL_NAME) frameMaterials.push(mat);
-        if (mat.name === BODY_MATERIAL_NAME) bodyMaterials.push(mat);
+        if (mat.name === FRAME_MATERIAL_NAME) frame.push(mat);
+        else if (mat.name === BODY_MATERIAL_NAME) body.push(mat);
       }
     });
-    if (frameMaterials.length === 0) console.warn('[护栏] 未找到材质 ' + FRAME_MATERIAL_NAME);
-    if (bodyMaterials.length === 0) console.warn('[护栏] 未找到材质 ' + BODY_MATERIAL_NAME);
-
-    model.add(glbGroup, paramGroup);
-    setupBrandGroup();
-    scene.add(model);
-
-    applyFrameColor(state.frameColor);
-    applyBodyColor(state.bodyColor);
-    applyFinish();
-    syncBrandUI();
-    renderRalGrid();
-    applyModelState();
-  },
-  undefined,
-  (err) => {
-    console.error('[护栏] GLB 加载失败:', err);
-    showBootError(
-      '<p><strong>模型加载失败</strong></p>' +
-      '<p>没有找到 <code>models/护栏.glb</code>，请确认文件存在，并通过 <code>npm run dev</code> 打开页面。</p>'
-    );
   }
-);
+  frameMaterials = frame;
+  bodyMaterials = body;
+}
+
+function finalizeSceneOpacity(sceneObj) {
+  const transparent = state.opacity < 0.999;
+  for (const m of sceneMaterials(sceneObj)) {
+    m.opacity = state.opacity;
+    m.depthWrite = !transparent;
+    if (m.transparent !== transparent) {
+      m.transparent = transparent;
+      m.needsUpdate = true;
+    }
+  }
+}
+
+// 立即结束进行中的 LOD 淡入淡出并释放淡出的旧场景
+function finishLodFade() {
+  const f = lodState.fade;
+  if (!f || !glbGroup) return;
+  lodState.fade = null;
+  finalizeSceneOpacity(f.inScene);
+  glbGroup.remove(f.outScene);
+  lodState.disposedResources += disposeSceneResources(f.outScene);
+  lodState.disposedScenes++;
+}
+
+// 渲染循环里推进淡入淡出：新模型 0→1，旧模型 1→0，结束后立刻释放旧模型
+function updateLodFade(now) {
+  const f = lodState.fade;
+  if (!f) return;
+  const t = Math.min(1, (now - f.start) / f.duration);
+  const e = t * t * (3 - 2 * t);
+  for (const m of f.inMats) m.opacity = state.opacity * e;
+  for (const m of f.outMats) m.opacity = state.opacity * (1 - e);
+  if (t >= 1) finishLodFade();
+}
+
+function updateLodBadge() {
+  if (!lodBadge) return;
+  const loading = !!lodState.loading;
+  const level = lodState.loading || lodState.active || 'high';
+  const def = LOD_LEVELS[level] || LOD_LEVELS.high;
+  lodBadge.dataset.level = level;
+  lodBadge.classList.toggle('is-loading', loading);
+  lodBadge.textContent = loading
+    ? `精度：加载${def.label}…`
+    : `精度：${def.label} · ${def.tris.toLocaleString('en-US')} 面`;
+}
+
+// 加载并挂载指定精度档位；旧档位在过渡结束后释放几何体与材质
+async function setLodLevel(level, { immediate = false } = {}) {
+  const def = LOD_LEVELS[level];
+  if (!def || !glbGroup) return;
+  const token = ++lodState.token;
+  lodState.loading = level;
+  updateLodBadge();
+
+  let gltf = null;
+  try {
+    gltf = await loadGLTF(def.url);
+  } catch (err) {
+    if (token !== lodState.token) return;
+    if (level === 'high' && !lodState.scene) {
+      // 高模加载失败时退回旧版 models/护栏.glb，保证页面仍可用
+      console.warn('[护栏] high.glb 加载失败，回退 models/护栏.glb', err);
+      try {
+        gltf = await loadGLTF(MODEL_URL);
+      } catch (err2) {
+        console.error('[护栏] GLB 加载失败:', err2);
+        lodState.loading = null;
+        updateLodBadge();
+        showBootError(
+          '<p><strong>模型加载失败</strong></p>' +
+          '<p>没有找到 <code>models/high.glb</code>（或 <code>models/护栏.glb</code>），请确认文件存在，并通过 <code>npm run dev</code> 打开页面。</p>'
+        );
+        return;
+      }
+    } else {
+      console.warn('[护栏] LOD 加载失败:', level, err);
+      if (token === lodState.token) {
+        lodState.loading = null;
+        updateLodBadge();
+      }
+      return;
+    }
+  }
+
+  if (token !== lodState.token) {
+    // 加载期间又切到别的档位：直接释放刚加载的场景，避免浪费资源和旧数据覆盖
+    lodState.disposedResources += disposeSceneResources(gltf.scene);
+    return;
+  }
+
+  const sceneObj = gltf.scene;
+  prepareLodScene(sceneObj);
+
+  // 先结束上一次未完成的过渡，释放它还在淡出的旧场景
+  finishLodFade();
+
+  if (!baseModelRadius) {
+    const sphere = new THREE.Box3().setFromObject(sceneObj).getBoundingSphere(new THREE.Sphere());
+    baseModelRadius = sphere.radius || 0.7;
+  }
+
+  const prevScene = lodState.scene;
+  lodState.scene = sceneObj;
+  lodState.active = level;
+  lodState.loading = null;
+  lodState.loadedScenes++;
+  lodState.currentTris = def.tris;
+  glbGroup.add(sceneObj);
+  applyMaterialsLookup();
+  applyPartHighlight();
+  updateLodBadge();
+
+  const newMats = sceneMaterials(sceneObj);
+  if (immediate || !prevScene) {
+    finalizeSceneOpacity(sceneObj);
+    if (prevScene) {
+      glbGroup.remove(prevScene);
+      lodState.disposedResources += disposeSceneResources(prevScene);
+      lodState.disposedScenes++;
+    }
+  } else {
+    // 交叉淡化：过渡期间两档同时在场，结束后立即释放旧档位
+    for (const m of newMats) {
+      m.transparent = true;
+      m.opacity = 0;
+      m.depthWrite = false;
+      m.needsUpdate = true;
+    }
+    const oldMats = sceneMaterials(prevScene);
+    for (const m of oldMats) {
+      m.transparent = true;
+      m.depthWrite = false;
+      m.needsUpdate = true;
+    }
+    lodState.fade = {
+      inScene: sceneObj,
+      outScene: prevScene,
+      inMats: newMats,
+      outMats: oldMats,
+      start: performance.now(),
+      duration: LOD_FADE_MS
+    };
+  }
+}
+
+// 归一化相机距离：相机到模型中心距离 / 当前模型包围球半径
+function currentDistanceNorm() {
+  const s = model ? model.scale : null;
+  const avgScale = s ? (Math.abs(s.x) + Math.abs(s.y) + Math.abs(s.z)) / 3 : 1;
+  const radius = Math.max(1e-4, (baseModelRadius || 0.7) * Math.max(1e-4, avgScale));
+  return camera.position.distanceTo(controls.target) / radius;
+}
+
+// 带迟滞的档位判定，避免在阈值附近来回抖动
+function pickLodLevel(norm, current = 'high') {
+  const hi = LOD_HIGH_MAX;
+  const far = LOD_FAR_MIN;
+  const h = LOD_HYSTERESIS;
+  if (current === 'high') {
+    if (norm > far + h) return 'low';
+    if (norm > hi + h) return 'mid';
+    return 'high';
+  }
+  if (current === 'mid') {
+    if (norm < hi - h) return 'high';
+    if (norm > far + h) return 'low';
+    return 'mid';
+  }
+  if (norm < hi - h) return 'high';
+  if (norm < far - h) return 'mid';
+  return 'low';
+}
+
+let lastLodCheck = 0;
+function updateLodForDistance(now = performance.now(), force = false) {
+  if (!model || !glbGroup || !lodState.scene) return;
+  if (!force && now - lastLodCheck < 160) return;
+  lastLodCheck = now;
+  if (useParametric()) return; // 参数化重建模式优先，暂不切换 LOD
+  const norm = currentDistanceNorm();
+  lodState.norm = norm;
+  const current = lodState.desired || lodState.active || 'high';
+  const target = pickLodLevel(norm, current);
+  lodState.desired = target;
+  if (target !== lodState.active && target !== lodState.loading) setLodLevel(target);
+}
+
+function updateLodIndicator() {
+  lodState.norm = currentDistanceNorm();
+  updateLodBadge();
+}
+
+// 初始化：先挂高模，再应用颜色 / 工艺 / 选中高亮 / 相机取景
+(async function initGuardrailScene() {
+  model = new THREE.Group();
+  glbGroup = new THREE.Group();
+  glbGroup.name = 'GuardrailLOD';
+  paramGroup = new THREE.Group();
+  paramGroup.name = 'ParametricGuardrail';
+  model.add(glbGroup, paramGroup);
+  setupBrandGroup();
+  scene.add(model);
+
+  await setLodLevel('high', { immediate: true });
+  if (!lodState.scene) return;
+  if (frameMaterials.length === 0) console.warn('[护栏] 未找到材质 ' + FRAME_MATERIAL_NAME);
+  if (bodyMaterials.length === 0) console.warn('[护栏] 未找到材质 ' + BODY_MATERIAL_NAME);
+
+  applyFrameColor(state.frameColor);
+  applyBodyColor(state.bodyColor);
+  applyFinish();
+  selectPart(state.selectedPart, { silent: true });
+  syncBrandUI();
+  renderRalGrid();
+  applyModelState();
+  updateLodIndicator();
+})();
 
 function showBootError(html) {
   if (!bootTip) return;
@@ -2164,11 +2567,14 @@ function showBootError(html) {
 // 13. 渲染循环：首帧成功后撤掉「加载中，请稍候」
 // ------------------------------------------------------------
 renderer.setAnimationLoop(() => {
+  const now = performance.now();
   controls.update(); // autoRotate 开启时由 OrbitControls 自动绕目标旋转相机
+  updateLodFade(now); // 推进 LOD 淡入淡出，结束后释放旧模型
+  updateLodForDistance(now); // 按相机距离选择高 / 中 / 低模
   renderer.render(scene, camera);
   if (editingBrand) updateBrandOverlay();
 
-  if (!firstFrameRendered && model) {
+  if (!firstFrameRendered && model && lodState.scene) {
     firstFrameRendered = true;
     window.__SCENE_READY__ = true;
     if (bootTip) bootTip.remove();
@@ -2331,7 +2737,7 @@ const TUTORIAL_STEPS = [
   {
     title: '配色、色卡与产品工艺',
     target: 'section[aria-labelledby="group-color"]',
-    desc: '① 黑 / 白 / 金预设与「产品颜色」按钮作用于整个产品；\n② 展开「导入色卡 · RAL 色号」可按色号搜索并一键应用，也支持上传自己的色卡图；\n③「边框颜色」「面板颜色」可分别微调两个部件；\n④「产品工艺」中的金属度、粗糙度、透明度作用于整个产品，预览区带实时光影。'
+    desc: '① 直接点击模型上的部件即可选中（默认选中边框）：边框 / 底座会金色高亮，也可用「选中部件」切换；\n② 黑 / 白 / 金预设与「导入色卡 · RAL 色号」只修改当前选中的部件，支持按色号搜索、上传自己的色卡图；\n③「边框颜色」「面板颜色」可分别精确微调两个部件；\n④「产品工艺」中的金属度、粗糙度、透明度作用于整个产品；相机拉近 / 拉远会自动切换高 / 中 / 低模，兼顾清晰与流畅。'
   },
   {
     title: '品牌标识：双面与正反面独立',
@@ -2573,6 +2979,43 @@ window.__guardrailDebug = {
       shadows: renderer.shadowMap.enabled,
       paletteCount: state.palette.length,
       ralSwatches: ralGrid.querySelectorAll('.ral-swatch').length,
+      selectedPart: state.selectedPart,
+      lod: {
+        active: lodState.active,
+        desired: lodState.desired,
+        loading: lodState.loading,
+        norm: round2(lodState.norm),
+        currentTris: lodState.currentTris,
+        baseRadius: round2(baseModelRadius),
+        fadeActive: !!lodState.fade,
+        loadedScenes: lodState.loadedScenes,
+        disposedScenes: lodState.disposedScenes,
+        disposedResources: lodState.disposedResources,
+        badge: lodBadge ? lodBadge.textContent : null,
+        glbChildren: glbGroup ? glbGroup.children.length : 0,
+        sceneTris: (() => {
+          let t = 0;
+          if (lodState.scene) {
+            lodState.scene.traverse((o) => {
+              if (!o.isMesh || !o.geometry) return;
+              const g = o.geometry;
+              t += g.index ? g.index.count / 3 : ((g.attributes && g.attributes.position && g.attributes.position.count) || 0) / 3;
+            });
+          }
+          return Math.round(t);
+        })(),
+        sceneMaterials: sceneMaterials(lodState.scene).length
+      },
+      memory: {
+        geometries: renderer.info.memory.geometries,
+        textures: renderer.info.memory.textures
+      },
+      partHighlight: {
+        frame: frameMaterials.map((m) => ({ emissive: '#' + m.emissive.getHexString(), intensity: m.emissiveIntensity })),
+        body: bodyMaterials.map((m) => ({ emissive: '#' + m.emissive.getHexString(), intensity: m.emissiveIntensity })),
+        paramFrame: paramFrameMaterial ? '#' + paramFrameMaterial.emissive.getHexString() : null,
+        paramBody: paramBodyMaterial ? '#' + paramBodyMaterial.emissive.getHexString() : null
+      },
       brand: {
         ...state.brand,
         shared: { ...state.brandShared },
@@ -2651,5 +3094,36 @@ window.__guardrailDebug = {
       },
       loadingVisible: !!document.getElementById('boot-tip')
     };
+  },
+  // 把模型局部坐标（米，X=长 Y=高 Z=宽）投影为视口像素坐标，用于点击精度测试
+  projectModelPoint(x, y, z) {
+    if (!model) return null;
+    const v = new THREE.Vector3(x, y, z);
+    model.localToWorld(v);
+    v.project(camera);
+    const rect = renderer.domElement.getBoundingClientRect();
+    return {
+      x: rect.left + (v.x * 0.5 + 0.5) * rect.width,
+      y: rect.top + (-v.y * 0.5 + 0.5) * rect.height
+    };
+  },
+  // 在指定模型局部坐标做一次射线拾取（返回命中部件与最近两次命中的材质/距离）
+  pickAtModelPoint(x, y, z) {
+    if (!model) return null;
+    const v = new THREE.Vector3(x, y, z);
+    model.localToWorld(v);
+    v.project(camera);
+    const ndc = new THREE.Vector2(v.x, v.y);
+    const root = activeGeometryRoot();
+    if (!root) return null;
+    const meshes = [];
+    root.traverse((o) => { if (o.isMesh && o.visible && o.geometry) meshes.push(o); });
+    brandRaycaster.setFromCamera(ndc, camera);
+    const hits = brandRaycaster.intersectObjects(meshes, false).slice(0, 4).map((h) => ({
+      mat: getHitMaterial(h)?.name || null,
+      dist: Math.round(h.distance * 10000) / 10000,
+      point: [Math.round(h.point.x * 1000) / 1000, Math.round(h.point.y * 1000) / 1000, Math.round(h.point.z * 1000) / 1000]
+    }));
+    return { part: pickPartAt(ndc), hits };
   }
 };

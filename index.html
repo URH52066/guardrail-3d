@@ -59,6 +59,9 @@
           <p class="boot-tip__text">加载中，请稍候</p>
         </div>
 
+        <!-- LOD 精度状态：相机拉远自动降为低模、拉近升为高模 -->
+        <div id="lod-badge" class="lod-badge" aria-live="polite" title="模型精度随相机距离自动切换：拉近用高模，拉远用低模">精度：高模</div>
+
         <!-- 画布悬浮工具条：正面复位 + 编辑字体/LOGO + 一键开关自动旋转 -->
         <div class="viewer-tools">
           <button type="button" id="front-view-btn" class="tool-btn" title="将视角直接复位到模型正面">
@@ -133,6 +136,15 @@
           <!-- 组 2：产品颜色（预设作用于整个产品；RAL 色卡 + 导入色卡；部件颜色细调） -->
           <section class="group" aria-labelledby="group-color">
             <h2 class="group__title" id="group-color">产品颜色</h2>
+            <!-- 部件选择：点击模型部件或这里切换，颜色按钮只作用于选中部件 -->
+            <div class="part-picker">
+              <span class="part-picker__label">选中部件</span>
+              <div class="part-tabs" id="part-tabs" role="tablist" aria-label="选择要编辑的部件">
+                <button type="button" class="part-tab is-active" data-part="frame" role="tab" aria-selected="true">边框 / 底座</button>
+                <button type="button" class="part-tab" data-part="body" role="tab" aria-selected="false">面板（箱体）</button>
+              </div>
+            </div>
+            <p class="hint part-picker__hint" id="part-hint">当前选中：边框 / 底座（默认）。点击模型部件也可切换；颜色按钮与色卡只修改选中部件。</p>
             <div class="colors" id="color-options" role="group" aria-label="产品预设颜色">
               <button type="button" class="color-btn is-active" data-color="#1a1a1a" aria-pressed="true">
                 <span class="color-btn__swatch" style="--swatch: #1a1a1a"></span>
@@ -166,7 +178,7 @@
                 <button type="button" id="import-palette-btn" class="ral-import" title="从色卡图片导入更多颜色">导入色卡图片</button>
                 <input type="file" id="palette-file" accept="image/*" hidden />
               </div>
-              <p class="hint" id="ral-status">已按色卡图导入 RAL 色号，点击色块应用到整个产品</p>
+              <p class="hint" id="ral-status">已按色卡图导入 RAL 色号，点击色块应用到当前选中部件</p>
               <div id="ral-grid" class="ral-grid" role="group" aria-label="RAL 色号列表"></div>
             </div>
 
