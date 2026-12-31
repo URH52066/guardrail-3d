@@ -5,8 +5,9 @@
 //   2. 13 项尺寸全部支持「滑块 + 数值输入」，统一 0.1 cm（1 mm）– 500 cm
 //   3. 整体尺寸各轴独立缩放；「等比例」开启后三轴同步；细部 10 项实时重建几何
 //   4. 画布悬浮按钮一键开关自动旋转（OrbitControls.autoRotate）
-//   5. 品牌标识：英文/中文文字（字体、字重、颜色）或上传 LOGO，绘制成纹理贴在面板正反面
-//   6. 颜色、金属度、粗糙度、水平旋转、一键重置
+//   5. 品牌标识：英文/中文文字（字体、字重、颜色）或上传 LOGO，按最外围轮廓尺寸（长/高 cm）绘制并贴在面板正反面
+//   6. 画布悬浮按钮：正面复位（视角直达模型正面）、自动旋转
+//   7. 颜色、金属度、粗糙度、透明度、水平旋转、一键重置
 // 单位约定：1 Three.js 单位 = 1 米；输入单位 cm；X=长度、Y=高度、Z=宽度
 // ============================================================
 
@@ -66,7 +67,7 @@ const NEAR = 0.05;
 const FAR = 300;
 const VIEW_DIR = new THREE.Vector3(1, 0.62, 1.15).normalize();
 
-// 品牌默认设置
+// 品牌默认设置：lengthCm / heightCm 为字体或 LOGO 实际最外围轮廓尺寸（cm）
 const DEFAULT_BRAND = {
   visible: false,
   mode: 'text',                 // 'text' | 'logo'
@@ -76,14 +77,25 @@ const DEFAULT_BRAND = {
   zhFont: 'Noto Sans SC',
   weight: 700,
   color: '#2b2b2b',
-  logoScale: 70
+  lengthCm: 70,
+  heightCm: 24
 };
+
+// 品牌最外围尺寸（文字 / LOGO 共用）：与尺寸参数一致的「滑块 + 数值框 + cm」
+const BRAND_DIM_SPECS = {
+  length: { label: '长度', def: DEFAULT_BRAND.lengthCm, panelKey: 'panelLength', maxRatio: 0.92 },
+  height: { label: '高度', def: DEFAULT_BRAND.heightCm, panelKey: 'panelHeight', maxRatio: 0.88 }
+};
+
+// 正面视角方向（+Z 正对中间板正面；水平旋转时随模型一起旋转）
+const FRONT_DIR = new THREE.Vector3(0, 0, 1);
 
 // ------------------------------------------------------------
 // 1. DOM 引用
 // ------------------------------------------------------------
 const viewer = document.getElementById('viewer');
 const bootTip = document.getElementById('boot-tip');
+const frontViewBtn = document.getElementById('front-view-btn');
 const autoRotateBtn = document.getElementById('auto-rotate-btn');
 const uniformToggle = document.getElementById('uniform-toggle');
 const detailToggle = document.getElementById('detail-toggle');
@@ -119,6 +131,8 @@ const brandExpand = document.getElementById('brand-expand');
 const brandContent = document.getElementById('brand-content');
 const brandStatus = document.getElementById('brand-status');
 const brandToggle = document.getElementById('brand-toggle');
+const brandDims = document.getElementById('brand-dims');
+const brandDimHint = document.getElementById('brand-dim-hint');
 const brandTabs = document.getElementById('brand-tabs');
 const brandTextPanel = document.getElementById('brand-text-panel');
 const brandLogoPanel = document.getElementById('brand-logo-panel');
@@ -134,8 +148,6 @@ const logoFile = document.getElementById('logo-file');
 const logoPreview = document.getElementById('logo-preview');
 const logoPreviewImg = document.getElementById('logo-preview-img');
 const logoClear = document.getElementById('logo-clear');
-const logoScaleInput = document.getElementById('logo-scale');
-const logoScaleValue = document.getElementById('logo-scale-value');
 
 // ------------------------------------------------------------
 // 2. 生成 13 行「滑块 + 数值输入」控件
@@ -242,6 +254,120 @@ function syncDimRow(key, value) {
 }
 
 buildDimRows(); // 生成 13 行「滑块 + 数值输入」控件并绑定事件
+
+// ------------------------------------------------------------
+// 2b. 品牌最外围尺寸：长度 / 高度（滑块 + 数值输入 + cm）
+// ------------------------------------------------------------
+const brandDimRows = {};
+let lastBrandBBoxPx = null;
+
+function brandDimMax(key) {
+  const spec = BRAND_DIM_SPECS[key];
+  return Math.max(MIN_CM, round2(state.detailCm[spec.panelKey] * spec.maxRatio));
+}
+
+function syncBrandDimSlider(key, value) {
+  const entry = brandDimRows[key];
+  if (!entry) return;
+  const max = brandDimMax(key);
+  const v = Math.min(max, Math.max(MIN_CM, value));
+  entry.range.value = String(v);
+  entry.range.style.setProperty('--pct', (((v - MIN_CM) / (max - MIN_CM)) * 100).toFixed(2) + '%');
+}
+
+function syncBrandDimRow(key, value) {
+  const entry = brandDimRows[key];
+  if (!entry) return;
+  const max = brandDimMax(key);
+  const v = Math.min(max, Math.max(MIN_CM, value));
+  entry.range.max = String(max);
+  entry.input.max = String(max);
+  entry.input.value = String(round2(v));
+  entry.input.classList.remove('is-invalid');
+  syncBrandDimSlider(key, v);
+}
+
+// 面板尺寸变化时，同步品牌尺寸上限并夹取当前值，保证标识始终落在面板内
+function syncBrandDimLimits() {
+  for (const key of Object.keys(BRAND_DIM_SPECS)) {
+    const max = brandDimMax(key);
+    const v = Math.min(max, Math.max(MIN_CM, state.brand[key + 'Cm']));
+    state.brand[key + 'Cm'] = round2(v);
+    syncBrandDimRow(key, v);
+  }
+  if (brandDimHint) {
+    brandDimHint.textContent =
+      `数值对应字体/LOGO 实际最外围轮廓，当前上限 长 ${brandDimMax('length')} cm × 高 ${brandDimMax('height')} cm`;
+  }
+}
+
+function setBrandDimension(key, value) {
+  state.brand[key + 'Cm'] = round2(value);
+  syncBrandDimRow(key, value);
+  updateBrandGeometry(); // 平面尺寸变化会触发最外围纹理重绘
+}
+
+function buildBrandDimRows() {
+  for (const [key, spec] of Object.entries(BRAND_DIM_SPECS)) {
+    const row = document.createElement('div');
+    row.className = 'dim-row';
+    row.dataset.brandRow = key;
+    row.innerHTML =
+      `<label class="dim-row__label" for="brand-${key}-input">${spec.label}</label>` +
+      `<input class="dim-row__range" type="range" min="${MIN_CM}" max="${spec.def}" step="0.1" value="${spec.def}" aria-label="品牌${spec.label}滑块" />` +
+      `<input id="brand-${key}-input" class="dim-row__input" data-brand-dim="${key}" type="number" value="${spec.def}" min="${MIN_CM}" max="${spec.def}" step="0.1" inputmode="decimal" autocomplete="off" />` +
+      `<span class="dim-row__unit">cm</span>`;
+    brandDims.appendChild(row);
+
+    const range = row.querySelector('.dim-row__range');
+    const input = row.querySelector('.dim-row__input');
+    brandDimRows[key] = { row, range, input, spec };
+
+    range.addEventListener('input', () => {
+      const v = Number(range.value);
+      input.value = String(round2(v));
+      input.classList.remove('is-invalid');
+      row.classList.add('is-active');
+      setBrandDimension(key, v);
+    });
+    range.addEventListener('pointerdown', () => row.classList.add('is-active'));
+    range.addEventListener('pointerup', () => row.classList.remove('is-active'));
+    range.addEventListener('blur', () => row.classList.remove('is-active'));
+
+    input.addEventListener('input', () => {
+      const raw = input.value.trim();
+      if (raw === '') {
+        input.classList.remove('is-invalid');
+        return;
+      }
+      const n = Number(raw);
+      if (!Number.isFinite(n)) return;
+      const max = brandDimMax(key);
+      if (n < MIN_CM || n > max) {
+        input.classList.add('is-invalid');
+        return;
+      }
+      input.classList.remove('is-invalid');
+      syncBrandDimRow(key, n);
+      setBrandDimension(key, n);
+    });
+
+    function commit() {
+      let n = Number(input.value);
+      if (input.value.trim() === '' || !Number.isFinite(n)) n = spec.def;
+      syncBrandDimRow(key, n);
+      setBrandDimension(key, state.brand[key + 'Cm']);
+    }
+    input.addEventListener('change', commit);
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        commit();
+        input.blur();
+      }
+    });
+  }
+}
+buildBrandDimRows();
 
 // ------------------------------------------------------------
 // 3. 场景 / 相机 / 渲染器 / 控制器
@@ -464,11 +590,12 @@ function rebuildParamGeometry() {
 // ------------------------------------------------------------
 // 6. 品牌纹理：把文字或 LOGO 绘制到 CanvasTexture，贴在面板正反面
 // ------------------------------------------------------------
+// 品牌贴片平面尺寸 = 用户设定的最外围轮廓尺寸（cm → m）
 function brandPlaneSize() {
   const d = state.detailCm;
   return {
-    w: (d.panelLength / 100) * 0.86,
-    h: (d.panelHeight / 100) * 0.62,
+    w: state.brand.lengthCm / 100,
+    h: state.brand.heightCm / 100,
     y: (d.panelClearance + d.panelHeight / 2) / 100,
     z: (d.panelThickness / 100) / 2 + 0.002
   };
@@ -476,6 +603,7 @@ function brandPlaneSize() {
 
 function updateBrandGeometry() {
   if (!brandGroup || !brandFront || !brandBack) return;
+  syncBrandDimLimits();
   const p = brandPlaneSize();
   const key = [p.w, p.h, p.y, p.z].map((v) => v.toFixed(5)).join('|');
   if (key === lastBrandPlaneKey) return;
@@ -505,53 +633,94 @@ function fitText(ctx, text, fontFamily, weight, maxWidth, baseSize) {
   return size;
 }
 
+// 测量画布上非透明像素的紧包围盒，即字体/LOGO 实际最外围轮廓
+function measureContentBounds(ctx, W, H) {
+  const data = ctx.getImageData(0, 0, W, H).data;
+  let minX = W, minY = H, maxX = -1, maxY = -1;
+  for (let y = 0; y < H; y++) {
+    const row = y * W * 4;
+    for (let x = 0; x < W; x++) {
+      if (data[row + x * 4 + 3] > 8) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) return { x: 0, y: 0, w: W, h: H };
+  return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+}
+
 function renderBrandTexture() {
   if (!brandMaterial) return;
   const b = state.brand;
-  const p = brandPlaneSize();
-  const W = 1024;
-  const H = Math.max(128, Math.min(1024, Math.round(W * (p.h / Math.max(p.w, 0.001)))));
+
+  // 第一步：在较大的透明画布上按原比例绘制文字或 LOGO
+  const SRC_W = 1200;
+  const SRC_H = 800;
+  const src = document.createElement('canvas');
+  src.width = SRC_W;
+  src.height = SRC_H;
+  const sctx = src.getContext('2d', { willReadFrequently: true });
+  sctx.clearRect(0, 0, SRC_W, SRC_H);
+
+  if (b.mode === 'logo' && logoImage) {
+    const ratio = Math.min((SRC_W * 0.9) / logoImage.width, (SRC_H * 0.9) / logoImage.height);
+    const dw = logoImage.width * ratio;
+    const dh = logoImage.height * ratio;
+    sctx.drawImage(logoImage, (SRC_W - dw) / 2, (SRC_H - dh) / 2, dw, dh);
+  } else {
+    const en = b.en.trim();
+    const zh = b.zh.trim();
+    const enFamily = `"${b.enFont}", "Montserrat", Arial, sans-serif`;
+    const zhFamily = `"${b.zhFont}", "Noto Sans SC", "Microsoft YaHei", sans-serif`;
+    sctx.fillStyle = b.color;
+    sctx.textAlign = 'center';
+    sctx.textBaseline = 'middle';
+
+    if (en && zh) {
+      const enSize = fitText(sctx, en, enFamily, b.weight, SRC_W * 0.9, SRC_H * 0.30);
+      const zhSize = fitText(sctx, zh, zhFamily, b.weight, SRC_W * 0.9, SRC_H * 0.22);
+      const gap = SRC_H * 0.07;
+      const top = (SRC_H - (enSize + gap + zhSize)) / 2;
+      sctx.fillText(en, SRC_W / 2, top + enSize / 2);
+      sctx.save();
+      sctx.globalAlpha = 0.35;
+      sctx.fillRect(SRC_W * 0.44, top + enSize + gap * 0.42, SRC_W * 0.12, Math.max(2, SRC_H * 0.007));
+      sctx.restore();
+      sctx.fillText(zh, SRC_W / 2, top + enSize + gap + zhSize / 2);
+    } else if (en) {
+      fitText(sctx, en, enFamily, b.weight, SRC_W * 0.9, SRC_H * 0.42);
+      sctx.fillText(en, SRC_W / 2, SRC_H / 2);
+    } else if (zh) {
+      fitText(sctx, zh, zhFamily, b.weight, SRC_W * 0.9, SRC_H * 0.42);
+      sctx.fillText(zh, SRC_W / 2, SRC_H / 2);
+    }
+  }
+
+  // 第二步：裁掉透明边距，得到最外围轮廓
+  const bounds = measureContentBounds(sctx, SRC_W, SRC_H);
+  lastBrandBBoxPx = { ...bounds, srcWidth: SRC_W, srcHeight: SRC_H };
+
+  // 第三步：把最外围轮廓完整铺满目标画布（目标宽高比 = 长度 / 高度）
+  const ratioWH = Math.max(MIN_CM, b.lengthCm) / Math.max(MIN_CM, b.heightCm);
+  let W = 1024;
+  let H = Math.round(W / ratioWH);
+  if (H > 2048) {
+    H = 2048;
+    W = Math.round(H * ratioWH);
+  }
+  H = Math.max(64, H);
+  W = Math.max(64, W);
 
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, W, H);
-
-  if (b.mode === 'logo' && logoImage) {
-    const maxW = W * (b.logoScale / 100);
-    const maxH = H * 0.9;
-    const ratio = Math.min(maxW / logoImage.width, maxH / logoImage.height);
-    const dw = logoImage.width * ratio;
-    const dh = logoImage.height * ratio;
-    ctx.drawImage(logoImage, (W - dw) / 2, (H - dh) / 2, dw, dh);
-  } else {
-    const en = b.en.trim();
-    const zh = b.zh.trim();
-    const enFamily = `"${b.enFont}", "Montserrat", Arial, sans-serif`;
-    const zhFamily = `"${b.zhFont}", "Noto Sans SC", "Microsoft YaHei", sans-serif`;
-    ctx.fillStyle = b.color;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-
-    if (en && zh) {
-      fitText(ctx, en, enFamily, b.weight, W * 0.9, H * 0.24);
-      ctx.fillText(en, W / 2, H * 0.35);
-      // 细分隔线
-      ctx.save();
-      ctx.globalAlpha = 0.35;
-      ctx.fillRect(W * 0.44, H * 0.52, W * 0.12, Math.max(2, H * 0.006));
-      ctx.restore();
-      fitText(ctx, zh, zhFamily, b.weight, W * 0.9, H * 0.17);
-      ctx.fillText(zh, W / 2, H * 0.68);
-    } else if (en) {
-      fitText(ctx, en, enFamily, b.weight, W * 0.9, H * 0.3);
-      ctx.fillText(en, W / 2, H * 0.5);
-    } else if (zh) {
-      fitText(ctx, zh, zhFamily, b.weight, W * 0.9, H * 0.3);
-      ctx.fillText(zh, W / 2, H * 0.5);
-    }
-  }
+  const inset = 1; // 留 1px 防止边缘抗锯齿被裁
+  ctx.drawImage(src, bounds.x, bounds.y, bounds.w, bounds.h, inset, inset, W - inset * 2, H - inset * 2);
 
   if (brandTexture) brandTexture.dispose();
   brandTexture = new THREE.CanvasTexture(canvas);
@@ -570,8 +739,8 @@ function setupBrandGroup() {
     polygonOffset: true,
     polygonOffsetFactor: -2
   });
-  brandFront = new THREE.Mesh(new THREE.PlaneGeometry(0.86, 0.31), brandMaterial);
-  brandBack = new THREE.Mesh(new THREE.PlaneGeometry(0.86, 0.31), brandMaterial);
+  brandFront = new THREE.Mesh(new THREE.PlaneGeometry(DEFAULT_BRAND.lengthCm / 100, DEFAULT_BRAND.heightCm / 100), brandMaterial);
+  brandBack = new THREE.Mesh(new THREE.PlaneGeometry(DEFAULT_BRAND.lengthCm / 100, DEFAULT_BRAND.heightCm / 100), brandMaterial);
   brandBack.rotation.y = Math.PI;
   brandGroup = new THREE.Group();
   brandGroup.name = 'BrandDecal';
@@ -592,8 +761,7 @@ function syncBrandUI() {
   brandZhFont.value = b.zhFont;
   brandColorInput.value = b.color;
   brandColorHex.textContent = b.color.toUpperCase();
-  logoScaleInput.value = String(b.logoScale);
-  logoScaleValue.textContent = b.logoScale + '%';
+  syncBrandDimLimits();
   for (const btn of brandWeightChips.querySelectorAll('button')) {
     btn.classList.toggle('is-active', Number(btn.dataset.weight) === b.weight);
   }
@@ -691,12 +859,6 @@ brandColorInput.addEventListener('input', () => {
   syncBrandUI();
   renderBrandTexture();
 });
-logoScaleInput.addEventListener('input', () => {
-  state.brand.logoScale = Number(logoScaleInput.value);
-  logoScaleValue.textContent = state.brand.logoScale + '%';
-  renderBrandTexture();
-});
-
 function loadLogoFile(file) {
   if (!file || !file.type.startsWith('image/')) return;
   const reader = new FileReader();
@@ -745,7 +907,7 @@ const _box = new THREE.Box3();
 const _sphere = new THREE.Sphere();
 const _dir = new THREE.Vector3();
 
-function fitCameraToModel() {
+function fitCameraToModel(dirOverride) {
   const root = activeGeometryRoot();
   if (!model || !root) return;
 
@@ -759,7 +921,8 @@ function fitCameraToModel() {
   const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
   const distance = (radius / Math.sin(Math.min(vFov, hFov) / 2)) * FIT_MARGIN;
 
-  _dir.copy(camera.position).sub(controls.target);
+  if (dirOverride) _dir.copy(dirOverride);
+  else _dir.copy(camera.position).sub(controls.target);
   if (_dir.lengthSq() < 1e-8) _dir.copy(VIEW_DIR);
   _dir.normalize();
 
@@ -843,8 +1006,21 @@ detailToggle.addEventListener('click', () => {
 });
 
 // ------------------------------------------------------------
-// 9. 自动旋转开关
+// 9. 正面复位 + 自动旋转开关
 // ------------------------------------------------------------
+frontViewBtn.addEventListener('click', () => {
+  // 关闭自动旋转，让复位后的正面视角稳定停留
+  if (state.autoRotate) {
+    state.autoRotate = false;
+    controls.autoRotate = false;
+    autoRotateBtn.setAttribute('aria-pressed', 'false');
+  }
+  if (!model) return;
+  // 沿模型当前水平旋转角得到正面方向：rotationDeg=0 时就是 +Z
+  const frontDir = FRONT_DIR.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), model.rotation.y);
+  fitCameraToModel(frontDir);
+});
+
 autoRotateBtn.addEventListener('click', () => {
   state.autoRotate = !state.autoRotate;
   controls.autoRotate = state.autoRotate;
@@ -1219,6 +1395,24 @@ window.__guardrailDebug = {
       paletteCount: state.palette.length,
       ralSwatches: ralGrid.querySelectorAll('.ral-swatch').length,
       brand: { ...state.brand, logoLoaded: !!logoImage, hasTexture: !!brandTexture, planeCount: brandGroup ? brandGroup.children.length : 0 },
+      brandOuterCm: brandFront
+        ? {
+            length: round2(brandFront.geometry.parameters.width * 100),
+            height: round2(brandFront.geometry.parameters.height * 100),
+            maxLength: brandDimMax('length'),
+            maxHeight: brandDimMax('height')
+          }
+        : null,
+      brandContentBBoxPx: lastBrandBBoxPx,
+      cameraDir: (() => {
+        const v = camera.position.clone().sub(controls.target).normalize();
+        return v.toArray();
+      })(),
+      isFrontView: (() => {
+        const v = camera.position.clone().sub(controls.target).normalize();
+        const f = FRONT_DIR.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), model ? model.rotation.y : 0);
+        return v.dot(f) > 0.995;
+      })(),
       frameColor: frameMaterials[0] ? '#' + frameMaterials[0].color.getHexString() : null,
       bodyColor: bodyMaterials[0] ? '#' + bodyMaterials[0].color.getHexString() : null,
       metalness: frameMaterials[0] ? frameMaterials[0].metalness : null,

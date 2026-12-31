@@ -54,8 +54,12 @@
           <p class="boot-tip__text">加载中，请稍候</p>
         </div>
 
-        <!-- 画布悬浮工具条：一键开关自动旋转 -->
+        <!-- 画布悬浮工具条：正面复位 + 一键开关自动旋转 -->
         <div class="viewer-tools">
+          <button type="button" id="front-view-btn" class="tool-btn" title="将视角直接复位到模型正面">
+            <span class="tool-btn__icon" aria-hidden="true">⌖</span>
+            <span>正面复位</span>
+          </button>
           <button type="button" id="auto-rotate-btn" class="tool-btn" aria-pressed="false" title="开启或关闭模型自动旋转">
             <span class="tool-btn__icon" aria-hidden="true">⟳</span>
             <span>自动旋转</span>
@@ -221,6 +225,11 @@
                 <button type="button" class="tab" data-tab="logo" role="tab" aria-selected="false">上传我的 LOGO</button>
               </div>
 
+              <!-- 品牌最外围尺寸（文字 / LOGO 共用）：长度 + 滑块 + 数值框 + cm -->
+              <div class="brand-dim-head">字体 / LOGO 最外围尺寸</div>
+              <div id="brand-dims" class="dim-list brand-dims"></div>
+              <p class="hint" id="brand-dim-hint">数值对应字体/LOGO 实际最外围轮廓，自动限制在面板可用范围内</p>
+
               <!-- 文字模式 -->
               <div id="brand-text-panel" class="brand-panel">
                 <div class="brand-grid">
@@ -286,13 +295,6 @@
                 <div id="logo-preview" class="logo-preview" hidden>
                   <img id="logo-preview-img" alt="LOGO 预览" />
                   <button type="button" id="logo-clear" class="logo-clear">移除</button>
-                </div>
-                <div class="slider-row">
-                  <div class="slider-row__head">
-                    <label for="logo-scale">LOGO 大小</label>
-                    <output id="logo-scale-value" for="logo-scale">70%</output>
-                  </div>
-                  <input id="logo-scale" class="range" type="range" min="20" max="100" step="1" value="70" />
                 </div>
               </div>
             </div>
