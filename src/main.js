@@ -85,8 +85,13 @@ const DEFAULT_BRAND = {
   offsetY: 0,                     // 相对面板中心垂直偏移（cm）
   rotationDeg: 0,                 // 面板平面内旋转角（°）
   flipX: false,                   // 水平翻转
+  doubleSided: true,              // 双面显示（true = 正反面都有，false = 仅正面）
   logoColor: null                 // null = 保留上传 LOGO 原色；否则为着色 HEX
 };
+
+// 旋转磁吸：接近 0° / 90° / 180° / 270° / 360° 时自动对齐
+const ROTATE_SNAP_STEP = 90;
+const ROTATE_SNAP_THRESHOLD = 6;
 
 // 品牌最外围尺寸（文字 / LOGO 共用）：与尺寸参数一致的「滑块 + 数值框 + cm」
 const BRAND_DIM_SPECS = {
@@ -139,6 +144,7 @@ const brandExpand = document.getElementById('brand-expand');
 const brandContent = document.getElementById('brand-content');
 const brandStatus = document.getElementById('brand-status');
 const brandToggle = document.getElementById('brand-toggle');
+const brandDoubleToggle = document.getElementById('brand-double-toggle');
 const brandDims = document.getElementById('brand-dims');
 const brandDimHint = document.getElementById('brand-dim-hint');
 const brandUniformToggle = document.getElementById('brand-uniform-toggle');
@@ -165,6 +171,8 @@ const logoColorReset = document.getElementById('logo-color-reset');
 // PS 风格画布编辑层 DOM
 const brandEditor = document.getElementById('brand-editor');
 const brandEditorSvg = document.getElementById('brand-editor-svg');
+const brandEditorTip = brandEditor.querySelector('.brand-editor__tip');
+const brandTipDefaultText = brandEditorTip ? brandEditorTip.textContent : '';
 const brandEditorToolbar = document.getElementById('brand-editor-toolbar');
 const beUndoBtn = document.getElementById('be-undo');
 const beRedoBtn = document.getElementById('be-redo');
@@ -693,6 +701,8 @@ function applyBrandPlacement() {
   brandPivot.rotation.z = THREE.MathUtils.degToRad(state.brand.rotationDeg);
   brandPivot.scale.x = state.brand.flipX ? -1 : 1;
   brandGroup.visible = state.brand.visible;
+  brandFront.visible = true;
+  brandBack.visible = !!state.brand.doubleSided;
 }
 
 function clampBrandOffsets() {
@@ -871,6 +881,7 @@ function syncBrandUI() {
   brandColorInput.value = b.color;
   brandColorHex.textContent = b.color.toUpperCase();
   brandUniformToggle.checked = b.uniform;
+  brandDoubleToggle.checked = !!b.doubleSided;
   logoColorInput.value = b.logoColor || '#2b2b2b';
   logoColorHex.textContent = b.logoColor ? b.logoColor.toUpperCase() : '原色';
   logoColorReset.hidden = !b.logoColor;
@@ -887,6 +898,8 @@ function syncBrandUI() {
   brandTextPanel.hidden = b.mode !== 'text';
   brandLogoPanel.hidden = b.mode !== 'logo';
   if (brandGroup) brandGroup.visible = b.visible;
+  if (brandFront) brandFront.visible = true;
+  if (brandBack) brandBack.visible = !!b.doubleSided;
 }
 
 // 品牌事件绑定
@@ -898,6 +911,11 @@ brandExpand.addEventListener('click', () => {
 brandToggle.addEventListener('change', () => {
   state.brand.visible = brandToggle.checked;
   syncBrandUI();
+});
+brandDoubleToggle.addEventListener('change', () => {
+  state.brand.doubleSided = brandDoubleToggle.checked;
+  syncBrandUI();
+  updateBrandOverlay();
 });
 brandUniformToggle.addEventListener('change', () => {
   state.brand.uniform = brandUniformToggle.checked;
@@ -1468,12 +1486,11 @@ function updateBrandOverlay() {
     svgHandles[h.id].setAttribute('y', p.y - 4);
   }
 
-  const topMid = { x: (tl.x + tr.x) / 2, y: (tl.y + tr.y) / 2 };
-  const center = brandLocalToScreen(0, 0);
-  const dx = topMid.x - center.x;
-  const dy = topMid.y - center.y;
-  const len = Math.hypot(dx, dy) || 1;
-  const rot = { x: topMid.x + (dx / len) * 26, y: topMid.y + (dy / len) * 26 };
+  // 旋转手柄固定在选框的正上方（类似 PS），避免旋转 180° 后跑到下方与工具栏重叠
+  const xs = [tl.x, tr.x, br.x, bl.x];
+  const ys = [tl.y, tr.y, br.y, bl.y];
+  const topMid = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: Math.min(...ys) };
+  const rot = { x: topMid.x, y: topMid.y - 26 };
   svgRotateStem.setAttribute('x1', topMid.x);
   svgRotateStem.setAttribute('y1', topMid.y);
   svgRotateStem.setAttribute('x2', rot.x);
@@ -1624,7 +1641,14 @@ brandEditorSvg.addEventListener('pointermove', (ev) => {
     const C = brandLocalToScreen(0, 0);
     const a = Math.atan2(py - C.y, px - C.x);
     const delta = Math.atan2(Math.sin(a - brandDrag.startAngle), Math.cos(a - brandDrag.startAngle));
-    state.brand.rotationDeg = round2(s.rotationDeg - delta * 180 / Math.PI);
+    // det 反映相机在模型正面/背面与水平翻转共同作用下的投影手性；
+    // 水平翻转只镜像图案、不改变旋转方向，因此再乘回翻转符号，
+    // 保证正面/背面/翻转四种组合下选框都严格跟随鼠标方向转动。
+    const rotSign = (brandDrag.det < 0 ? -1 : 1) * (s.flipX ? -1 : 1);
+    const raw = s.rotationDeg + rotSign * delta * 180 / Math.PI;
+    const snap = snapRotationAngle(raw);
+    state.brand.rotationDeg = snap.value;
+    setRotateSnapFeedback(snap.snapped, snap.normalized);
     applyBrandPlacement();
     updateBrandOverlay();
     return;
@@ -1651,9 +1675,30 @@ brandEditorSvg.addEventListener('pointermove', (ev) => {
   }
 });
 
+// 旋转磁吸：接近 0° / 90° / 180° / 270° / 360° 时自动正位
+function snapRotationAngle(raw) {
+  const target = Math.round(raw / ROTATE_SNAP_STEP) * ROTATE_SNAP_STEP;
+  const snapped = Math.abs(raw - target) <= ROTATE_SNAP_THRESHOLD;
+  const value = snapped ? target : raw;
+  const normalized = ((Math.round(value) % 360) + 360) % 360;
+  return { value: round2(value), snapped, normalized };
+}
+
+function setRotateSnapFeedback(isSnapped, normalized = 0) {
+  svgRotate.classList.toggle('is-snapped', isSnapped);
+  svgRotateStem.classList.toggle('is-snapped', isSnapped);
+  if (brandEditorTip) {
+    brandEditorTip.textContent = isSnapped
+      ? `已磁吸对齐 ${normalized}° · 松手确认`
+      : brandTipDefaultText;
+  }
+}
+
 function endBrandDrag(ev) {
   if (!brandDrag) return;
+  const wasRotate = brandDrag.type === 'rotate';
   brandDrag = null;
+  if (wasRotate) setRotateSnapFeedback(false);
   if (ev && brandEditorSvg.hasPointerCapture(ev.pointerId)) brandEditorSvg.releasePointerCapture(ev.pointerId);
   pushBrandHistory();
 }
@@ -1841,7 +1886,7 @@ window.__guardrailDebug = {
       shadows: renderer.shadowMap.enabled,
       paletteCount: state.palette.length,
       ralSwatches: ralGrid.querySelectorAll('.ral-swatch').length,
-      brand: { ...state.brand, logoLoaded: !!logoImage, hasTexture: !!brandTexture, planeCount: brandGroup ? brandGroup.children.length : 0 },
+      brand: { ...state.brand, logoLoaded: !!logoImage, hasTexture: !!brandTexture, planeCount: brandGroup ? brandGroup.children.length : 0, backVisible: brandBack ? brandBack.visible : null },
       brandOuterCm: brandFront
         ? {
             length: round2(brandFront.geometry.parameters.width * 100),
@@ -1852,6 +1897,15 @@ window.__guardrailDebug = {
         : null,
       brandContentBBoxPx: lastBrandBBoxPx,
       brandEditing: editingBrand,
+      brandDragDet: brandDrag ? brandDrag.det : null,
+      brandBasis: brandPivot
+        ? (() => {
+            const C = brandLocalToScreen(0, 0);
+            const Px = brandLocalToScreen(1, 0);
+            const Py = brandLocalToScreen(0, 1);
+            return { ax: [Px.x - C.x, Px.y - C.y], ay: [Py.x - C.x, Py.y - C.y] };
+          })()
+        : null,
       brandHistoryIndex: brandHistoryIndex,
       brandHistoryLength: brandHistory.length,
       brandOverlayHandles: brandEditorSvg.querySelectorAll('.be-handle').length,

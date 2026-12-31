@@ -252,6 +252,18 @@ body {
   stroke-width: 1.5;
   cursor: grab;
   pointer-events: all;
+  transition: fill 0.12s ease, stroke 0.12s ease;
+}
+
+.brand-editor__svg .be-rotate.is-snapped,
+.brand-editor__svg .be-rotate-stem.is-snapped {
+  fill: #d4af37;
+  stroke: #c08f22;
+}
+
+.brand-editor__svg .be-rotate-stem.is-snapped {
+  stroke: #c08f22;
+  stroke-width: 2;
 }
 
 .brand-editor__tip {
@@ -942,6 +954,12 @@ body {
   justify-content: space-between;
   padding-bottom: 6px;
   border-bottom: 1px solid var(--line);
+}
+
+.brand-enable--sub {
+  border-bottom: 1px solid var(--line);
+  padding-top: 6px;
+  padding-bottom: 6px;
 }
 
 .brand-enable__label {
