@@ -1609,6 +1609,18 @@ function pushBrandHistory() {
   updateBrandHistoryButtons();
 }
 
+// 把当前编辑面 pivot 坐标（cm，相对面板中心）投影到画布像素坐标。
+// 拖动移动的 offsetX / offsetY 存的是 pivot 坐标，背面平面因绕 Y 轴旋转 180°，
+// 平面局部 X 与 pivot X 相反，必须用 pivot 基向量换算才不会左右/上下反向。
+function pivotLocalToScreen(uCm, vCm) {
+  const pivot = activeBrandPivot();
+  if (!pivot) return { x: 0, y: 0 };
+  pivot.updateWorldMatrix(true, false);
+  const v = new THREE.Vector3(uCm / 100, vCm / 100, 0).applyMatrix4(pivot.matrixWorld).project(camera);
+  const rect = viewer.getBoundingClientRect();
+  return { x: (v.x * 0.5 + 0.5) * rect.width, y: (-v.y * 0.5 + 0.5) * rect.height };
+}
+
 // 把当前编辑面的品牌局部坐标（cm，相对中心）投影到画布像素坐标
 function brandLocalToScreen(uCm, vCm) {
   const plane = activeBrandPlane();
@@ -1830,11 +1842,28 @@ beDoneBtn.addEventListener('click', () => exitBrandEdit(false));
 // 在画布上直接点击品牌贴片也可进入编辑
 const brandRaycaster = new THREE.Raycaster();
 let canvasDownPos = null;
+let brandBlankExitAt = 0;
 renderer.domElement.addEventListener('pointerdown', (e) => {
   canvasDownPos = { x: e.clientX, y: e.clientY };
 });
+
+// 编辑状态下点击选框外的空白区域：取消选中（保留当前修改并退出编辑）
+viewer.addEventListener('pointerdown', (e) => {
+  if (!editingBrand) return;
+  const t = e.target;
+  if (!t || !(t instanceof Element)) return;
+  // 点工具栏、悬浮按钮、选框/手柄/旋转点时不退出
+  if (t.closest('#brand-editor-toolbar, .viewer-tools, .be-hit, .be-handle, .be-rotate, .be-guide')) return;
+  // 仅处理画布空白处（renderer canvas 或其容器）
+  if (t !== renderer.domElement && t !== viewer) return;
+  brandBlankExitAt = performance.now();
+  canvasDownPos = null;
+  exitBrandEdit(false);
+});
+
 renderer.domElement.addEventListener('click', (e) => {
   if (editingBrand || !canvasDownPos) return;
+  if (performance.now() - brandBlankExitAt < 400) return;
   if (Math.hypot(e.clientX - canvasDownPos.x, e.clientY - canvasDownPos.y) > 5) return;
   if (!brandGroup || !brandGroup.visible) return;
   const rect = renderer.domElement.getBoundingClientRect();
@@ -1872,6 +1901,13 @@ brandEditorSvg.addEventListener('pointerdown', (ev) => {
   const ax = { x: Px.x - C.x, y: Px.y - C.y };
   const ay = { x: Py.x - C.x, y: Py.y - C.y };
   const det = ax.x * ay.y - ax.y * ay.x;
+  // 移动使用 pivot 坐标基向量：背面平面局部 X 与 pivot X 相反，不能混用
+  const P0 = pivotLocalToScreen(0, 0);
+  const Ppx = pivotLocalToScreen(1, 0);
+  const Ppy = pivotLocalToScreen(0, 1);
+  const pax = { x: Ppx.x - P0.x, y: Ppx.y - P0.y };
+  const pay = { x: Ppy.x - P0.x, y: Ppy.y - P0.y };
+  const pdet = pax.x * pay.y - pax.y * pay.x;
   brandDrag = {
     type: handleId ? 'scale' : isRotate ? 'rotate' : 'move',
     handle: handleId ? BRAND_HANDLES.find((h) => h.id === handleId) : null,
@@ -1880,7 +1916,7 @@ brandEditorSvg.addEventListener('pointerdown', (ev) => {
     linked: state.brandShared.linkMove,
     startPointer: { x: px, y: py },
     startAngle: Math.atan2(py - C.y, px - C.x),
-    ax, ay, det
+    ax, ay, det, pax, pay, pdet
   };
   brandEditorSvg.setPointerCapture(ev.pointerId);
 });
@@ -1918,12 +1954,17 @@ brandEditorSvg.addEventListener('pointermove', (ev) => {
 
   const { ax, ay, det } = brandDrag;
   if (Math.abs(det) < 1e-6) return;
-  const du = (dx * ay.y - dy * ay.x) / det; // 沿品牌局部 X 轴的位移（cm）
-  const dv = (ax.x * dy - ax.y * dx) / det; // 沿品牌局部 Y 轴的位移（cm）
+  const du = (dx * ay.y - dy * ay.x) / det; // 沿平面局部 X 轴的位移（cm，用于缩放）
+  const dv = (ax.x * dy - ax.y * dx) / det; // 沿平面局部 Y 轴的位移（cm，用于缩放）
 
   if (brandDrag.type === 'move') {
-    let nx = s.offsetX + du;
-    let ny = s.offsetY + dv;
+    // 移动按 pivot 基向量换算，正反面拖动方向都与鼠标一致（不会在背面反向）
+    const { pax, pay, pdet } = brandDrag;
+    if (Math.abs(pdet) < 1e-6) return;
+    const mdu = (dx * pay.y - dy * pay.x) / pdet;
+    const mdv = (pax.x * dy - pax.y * dx) / pdet;
+    let nx = s.offsetX + mdu;
+    let ny = s.offsetY + mdv;
     // 仅当「朝中心移动」且进入阈值时吸合，避免从中心向外微调时被粘住
     const snapX = Math.abs(nx) <= CENTER_SNAP_CM && Math.abs(nx) < Math.abs(s.offsetX);
     const snapY = Math.abs(ny) <= CENTER_SNAP_CM && Math.abs(ny) < Math.abs(s.offsetY);
@@ -2160,20 +2201,20 @@ window.addEventListener('resize', handleResize);
 // 15. 全局快捷键（互不冲突，避开浏览器保留组合键）
 // ------------------------------------------------------------
 const SHORTCUTS = [
-  { keys: 'E', label: '进入 / 退出「字体 / LOGO」画布编辑' },
-  { keys: 'Enter', label: '完成当前画布编辑' },
-  { keys: 'Esc', label: '取消当前编辑 / 关闭教程' },
-  { keys: 'Ctrl / ⌘ + Z', label: '撤销（画布编辑中）' },
-  { keys: 'Ctrl / ⌘ + Shift + Z', label: '重做（画布编辑中）' },
+  { keys: 'E', label: '进入 / 退出画布编辑' },
+  { keys: 'Enter', label: '完成画布编辑' },
+  { keys: 'Esc', label: '取消编辑 / 关闭教程' },
+  { keys: 'Ctrl / ⌘ + Z', label: '撤销（编辑中）' },
+  { keys: 'Ctrl / ⌘ + Shift + Z', label: '重做（编辑中）' },
   { keys: 'F', label: '正面复位视角' },
   { keys: 'R', label: '自动旋转 开 / 关' },
   { keys: 'H', label: '品牌显示 / 隐藏' },
   { keys: 'B', label: '双面显示 开 / 关' },
-  { keys: 'L', label: '两面位置联动 开 / 关' },
-  { keys: 'C', label: '当前面居中对齐（编辑中）' },
-  { keys: '方向键', label: '微调位置 0.5 cm（编辑中）' },
-  { keys: 'Shift + 方向键', label: '微调位置 2 cm（编辑中）' },
-  { keys: '? / F1', label: '打开操作教程与快捷键' }
+  { keys: 'L', label: '两面联动 开 / 关' },
+  { keys: 'C', label: '当前面居中对齐' },
+  { keys: '方向键', label: '微调位置 0.5 cm' },
+  { keys: 'Shift + 方向键', label: '微调位置 2 cm' },
+  { keys: '? / F1', label: '操作教程与快捷键' }
 ];
 
 function isTypingTarget(el) {
@@ -2227,9 +2268,27 @@ window.addEventListener('keydown', (e) => {
   if (k === 'c' && editingBrand) { e.preventDefault(); centerBrandActive(); return; }
   if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k) && editingBrand) {
     e.preventDefault();
-    const step = e.shiftKey ? 2 : 0.5;
-    const dx = k === 'arrowleft' ? -step : k === 'arrowright' ? step : 0;
-    const dy = k === 'arrowup' ? step : k === 'arrowdown' ? -step : 0;
+    const stepCm = e.shiftKey ? 2 : 0.5;
+    // 方向键按「当前屏幕方向」移动，正反面、水平旋转或翻转状态下都符合直觉
+    const sx = k === 'arrowleft' ? -1 : k === 'arrowright' ? 1 : 0;
+    const sy = k === 'arrowup' ? -1 : k === 'arrowdown' ? 1 : 0; // 屏幕 y 向下为正
+    const P0 = pivotLocalToScreen(0, 0);
+    const Px = pivotLocalToScreen(1, 0);
+    const Py = pivotLocalToScreen(0, 1);
+    const pax = { x: Px.x - P0.x, y: Px.y - P0.y };
+    const pay = { x: Py.x - P0.x, y: Py.y - P0.y };
+    const pdet = pax.x * pay.y - pax.y * pay.x;
+    let dx = 0;
+    let dy = 0;
+    if (Math.abs(pdet) > 1e-6) {
+      let du = (sx * pay.y - sy * pay.x) / pdet;
+      let dv = (pax.x * sy - pax.y * sx) / pdet;
+      const len = Math.hypot(du, dv) || 1;
+      du /= len;
+      dv /= len;
+      dx = round2(du * stepCm);
+      dy = round2(dv * stepCm);
+    }
     const sides = state.brandShared.linkMove ? ['front', 'back'] : [state.brandSide];
     for (const side of sides) {
       const b = state.brandFaces[side];
@@ -2238,7 +2297,7 @@ window.addEventListener('keydown', (e) => {
       b.offsetX = Math.abs(nx) <= CENTER_SNAP_CM && Math.abs(nx) < Math.abs(b.offsetX) ? 0 : nx;
       b.offsetY = Math.abs(ny) <= CENTER_SNAP_CM && Math.abs(ny) < Math.abs(b.offsetY) ? 0 : ny;
     }
-    setCenterSnapFeedback(state.brand.offsetX === 0 && Math.abs(dx) > 0, state.brand.offsetY === 0 && Math.abs(dy) > 0);
+    setCenterSnapFeedback(state.brand.offsetX === 0 && dx !== 0, state.brand.offsetY === 0 && dy !== 0);
     applyBrandPlacement();
     updateBrandOverlay();
     pushBrandHistory();
@@ -2249,9 +2308,13 @@ window.addEventListener('keydown', (e) => {
 // 16. 分步操作教程（首次进入自动弹出，可跳过，随时从顶部按钮调出）
 // ------------------------------------------------------------
 const tutorialModal = document.getElementById('tutorial-modal');
+const tutorialBackdrop = document.getElementById('tutorial-backdrop');
+const tutorialCallout = document.getElementById('tutorial-callout');
 const tutorialKicker = document.getElementById('tutorial-kicker');
+const tutorialTitle = document.getElementById('tutorial-title');
 const tutorialDesc = document.getElementById('tutorial-desc');
 const tutorialExtra = document.getElementById('tutorial-extra');
+const tutorialHint = document.getElementById('tutorial-hint');
 const tutorialPrevBtn = document.getElementById('tutorial-prev');
 const tutorialNextBtn = document.getElementById('tutorial-next');
 const tutorialSkipBtn = document.getElementById('tutorial-skip');
@@ -2262,23 +2325,23 @@ const TUTORIAL_STORAGE_KEY = 'guardrail_tutorial_seen';
 const TUTORIAL_STEPS = [
   {
     title: '调整产品尺寸',
-    target: '#group-size',
+    target: 'section[aria-labelledby="group-size"]',
     desc: '右侧面板顶部是「尺寸参数」。\n① 拖动滑块或直接在数值框输入厘米数，可单独调整长度、宽度、高度；\n② 上方「等比例」开关打开后，三项按同一倍数同步缩放；\n③ 点「部件细节 · 精细调整」还能展开面板高度、离地高度、圆管粗细、圆弧半径等 10 项细部参数（最小 1 mm）。'
   },
   {
     title: '配色、色卡与产品工艺',
-    target: '#group-color',
+    target: 'section[aria-labelledby="group-color"]',
     desc: '① 黑 / 白 / 金预设与「产品颜色」按钮作用于整个产品；\n② 展开「导入色卡 · RAL 色号」可按色号搜索并一键应用，也支持上传自己的色卡图；\n③「边框颜色」「面板颜色」可分别微调两个部件；\n④「产品工艺」中的金属度、粗糙度、透明度作用于整个产品，预览区带实时光影。'
   },
   {
     title: '品牌标识：双面与正反面独立',
-    target: '#brand-expand',
+    target: 'section[aria-labelledby="group-brand"]',
     desc: '展开「品牌标识 · 字体 / LOGO」并打开「显示」：\n① 输入中英文标识或上传自己的 LOGO，可设置字体（支持读取本机字体）、字重、颜色与最外围长宽，并可锁定等比例；\n② 打开「双面」后，可切换「正面 / 背面」分别设置不同的文字或 LOGO；\n③「两面位置联动」默认关闭，移动一面时另一面不会跟着动；需要同步时再打开联动，或用「将当前面复制到另一面」。'
   },
   {
     title: '像 PS 一样直接在预览里调整',
     target: '#brand-edit-btn',
-    desc: '点画布左下「编辑字体/LOGO」（或按 E，也可以直接点击面板上的品牌）进入自由变换：\n① 拖动框内移动，拖四角等比缩放，拖边中点单轴缩放，拖上方圆点旋转；\n② 旋转接近 0° / 90° / 180° / 270° / 360° 会自动磁吸正位；\n③ 移动接近可印区域中心会自动磁吸居中，也可点工具栏 ⊕ 一键居中；\n④ 底部小工具栏支持撤销、重做、重置变换、水平翻转、取消、完成。'
+    desc: '点画布左下「编辑字体/LOGO」（或按 E，也可以直接点击面板上的品牌）进入自由变换：\n① 拖动框内移动，拖四角等比缩放，拖边中点单轴缩放，拖上方圆点旋转；正反面各自独立移动，可开启「两面位置联动」同步；\n② 旋转接近 0° / 90° / 180° / 270° / 360° 自动磁吸正位；移动接近可印区域中心自动磁吸居中，也可点工具栏 ⊕ 或按 C 一键居中；\n③ 底部小工具栏支持撤销、重做、重置变换、水平翻转、居中、取消、完成；\n④ 点击选框外的空白区域也可以直接完成并取消选中（Enter 完成、Esc 取消、Ctrl/⌘+Z 撤销）。'
   },
   {
     title: '视角、自动旋转与快捷键',
@@ -2296,25 +2359,136 @@ const TUTORIAL_STEPS = [
 let tutorialIndex = 0;
 let tutorialHighlightEl = null;
 
+// 在目标区域附近给云框定位：优先放右侧，其次左侧、上方、下方，并限制在视口内
+function positionTutorialCallout(target) {
+  const isMobile = window.innerWidth <= 768;
+  tutorialCallout.classList.remove('is-left', 'is-right', 'is-above', 'is-below');
+  if (!target || isMobile) {
+    tutorialCallout.style.left = '';
+    tutorialCallout.style.top = '';
+    tutorialCallout.style.bottom = '';
+    return;
+  }
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const r = target.getBoundingClientRect();
+  const cw = tutorialCallout.offsetWidth || 356;
+  const ch = tutorialCallout.offsetHeight || 260;
+  const gap = 16;
+  const pad = 12;
+  const spaceRight = vw - r.right - gap;
+  const spaceLeft = r.left - gap;
+  const spaceBelow = vh - r.bottom - gap;
+  const spaceAbove = r.top - gap;
+  let place;
+  let left;
+  let top;
+  if (spaceRight >= cw) {
+    place = 'is-right';
+    left = r.right + gap;
+    top = r.top + r.height / 2 - ch / 2;
+  } else if (spaceLeft >= cw) {
+    place = 'is-left';
+    left = r.left - gap - cw;
+    top = r.top + r.height / 2 - ch / 2;
+  } else if (spaceAbove >= ch || spaceBelow < ch) {
+    place = 'is-above';
+    left = r.left + r.width / 2 - cw / 2;
+    top = r.top - gap - ch;
+  } else {
+    place = 'is-below';
+    left = r.left + r.width / 2 - cw / 2;
+    top = r.bottom + gap;
+  }
+  left = Math.max(pad, Math.min(vw - cw - pad, left));
+  top = Math.max(pad, Math.min(vh - ch - pad, top));
+  tutorialCallout.classList.add(place);
+  tutorialCallout.style.left = left + 'px';
+  tutorialCallout.style.top = top + 'px';
+  tutorialCallout.style.bottom = 'auto';
+  if (place === 'is-left' || place === 'is-right') {
+    const ay = Math.max(20, Math.min(ch - 20, r.top + r.height / 2 - top));
+    tutorialCallout.style.setProperty('--arrow-y', ay + 'px');
+  } else {
+    const ax = Math.max(20, Math.min(cw - 20, r.left + r.width / 2 - left));
+    tutorialCallout.style.setProperty('--arrow-x', ax + 'px');
+  }
+}
+
+// 在遮罩上挖出目标区域的「聚光洞」，让目标保持明亮且可直接点击
+function updateTutorialSpotlight() {
+  const target = tutorialHighlightEl;
+  if (!target) {
+    tutorialBackdrop.style.clipPath = '';
+    positionTutorialCallout(null);
+    return;
+  }
+  const r = target.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const p = 6;
+  const l = Math.max(0, Math.min(vw, r.left - p));
+  const t = Math.max(0, Math.min(vh, r.top - p));
+  const rr = Math.max(0, Math.min(vw, r.right + p));
+  const b = Math.max(0, Math.min(vh, r.bottom + p));
+  tutorialBackdrop.style.clipPath =
+    `polygon(evenodd, 0px 0px, ${vw}px 0px, ${vw}px ${vh}px, 0px ${vh}px, 0px 0px, ` +
+    `${l}px ${t}px, ${l}px ${b}px, ${rr}px ${b}px, ${rr}px ${t}px, ${l}px ${t}px)`;
+  positionTutorialCallout(target);
+}
+
+function refreshTutorialLayout() {
+  if (tutorialModal.hidden) return;
+  updateTutorialSpotlight();
+}
+
 function renderTutorialStep() {
   const step = TUTORIAL_STEPS[tutorialIndex];
+  const isLast = tutorialIndex === TUTORIAL_STEPS.length - 1;
   tutorialKicker.textContent = `新手引导 · ${tutorialIndex + 1} / ${TUTORIAL_STEPS.length}`;
+  tutorialTitle.textContent = step.title;
   tutorialDesc.textContent = step.desc;
   tutorialExtra.innerHTML = step.shortcuts
     ? '<div class="tutorial-shortcut-grid">' + SHORTCUTS.map((s) =>
         `<div class="tutorial-shortcut-row"><span>${s.label}</span><kbd>${s.keys}</kbd></div>`).join('') + '</div>'
-    : `<div class="tutorial-card__tip">小提示：按 <strong>E</strong> 进入画布直接编辑，按 <strong>C</strong> 一键居中，按 <strong>?</strong> 查看全部快捷键。</div>`;
+    : '';
+  tutorialHint.textContent = isLast ? '点击高亮区域或「完成」结束教程' : '点击高亮区域，或按「下一步」继续';
   tutorialPrevBtn.disabled = tutorialIndex === 0;
-  tutorialNextBtn.textContent = tutorialIndex === TUTORIAL_STEPS.length - 1 ? '完成' : '下一步';
+  tutorialNextBtn.textContent = isLast ? '完成' : '下一步';
+  tutorialCallout.classList.toggle('is-shortcuts', !!step.shortcuts);
 
   if (tutorialHighlightEl) tutorialHighlightEl.classList.remove('tutorial-highlight');
   const target = step.target ? document.querySelector(step.target) : null;
+  tutorialHighlightEl = target;
+  tutorialExtra.hidden = !step.shortcuts;
   if (target) {
-    tutorialHighlightEl = target;
     target.classList.add('tutorial-highlight');
-    if (target.scrollIntoView) target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const rect = target.getBoundingClientRect();
+    if (rect.top < 10 || rect.bottom > window.innerHeight - 10 || rect.left < 0 || rect.right > window.innerWidth) {
+      target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' });
+    }
+    // 气泡内容高度变化后再定位两次，避免首次测量偏差
+    requestAnimationFrame(() => {
+      updateTutorialSpotlight();
+      requestAnimationFrame(updateTutorialSpotlight);
+    });
   } else {
-    tutorialHighlightEl = null;
+    updateTutorialSpotlight();
+  }
+}
+
+function tutorialNext() {
+  if (tutorialIndex < TUTORIAL_STEPS.length - 1) {
+    tutorialIndex++;
+    renderTutorialStep();
+  } else {
+    closeTutorial(false);
+  }
+}
+function tutorialPrev() {
+  if (tutorialIndex > 0) {
+    tutorialIndex--;
+    renderTutorialStep();
   }
 }
 
@@ -2337,22 +2511,33 @@ function closeTutorial(skip = false) {
   tutorialModal.hidden = true;
   if (tutorialHighlightEl) tutorialHighlightEl.classList.remove('tutorial-highlight');
   tutorialHighlightEl = null;
+  tutorialBackdrop.style.clipPath = '';
   try {
     if (skip || tutorialDontShow.checked) localStorage.setItem(TUTORIAL_STORAGE_KEY, '1');
   } catch { /* 隐私模式下忽略存储失败 */ }
 }
 
 document.getElementById('tutorial-btn').addEventListener('click', () => openTutorial(0));
-tutorialPrevBtn.addEventListener('click', () => {
-  if (tutorialIndex > 0) { tutorialIndex--; renderTutorialStep(); }
-});
-tutorialNextBtn.addEventListener('click', () => {
-  if (tutorialIndex < TUTORIAL_STEPS.length - 1) { tutorialIndex++; renderTutorialStep(); }
-  else closeTutorial(false);
-});
+tutorialPrevBtn.addEventListener('click', tutorialPrev);
+tutorialNextBtn.addEventListener('click', tutorialNext);
 tutorialSkipBtn.addEventListener('click', () => closeTutorial(true));
 tutorialCloseBtn.addEventListener('click', () => closeTutorial(true));
-tutorialModal.querySelector('[data-tutorial-close]').addEventListener('click', () => closeTutorial(true));
+tutorialBackdrop.addEventListener('click', () => closeTutorial(true));
+
+// 点击高亮区域本身也可以跳到下一步（捕获阶段拦截，避免误触发该区域原有按钮功能）
+document.addEventListener('click', (e) => {
+  if (tutorialModal.hidden) return;
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t || t.closest('#tutorial-callout')) return;
+  if (tutorialHighlightEl && (t === tutorialHighlightEl || tutorialHighlightEl.contains(t))) {
+    e.preventDefault();
+    e.stopPropagation();
+    tutorialNext();
+  }
+}, true);
+
+window.addEventListener('resize', refreshTutorialLayout);
+window.addEventListener('scroll', refreshTutorialLayout, true);
 
 // 首次进入网页、首帧渲染成功后自动弹出；跳过或勾选「不再自动弹出」后不再打扰
 try {
@@ -2455,6 +2640,15 @@ window.__guardrailDebug = {
       detailExpanded: detailToggle.getAttribute('aria-expanded') === 'true',
       brandExpanded: brandExpand.getAttribute('aria-expanded') === 'true',
       activeButton: colorOptions.querySelector('.color-btn.is-active')?.textContent.trim() ?? null,
+      tutorial: {
+        visible: !tutorialModal.hidden,
+        index: tutorialIndex,
+        total: TUTORIAL_STEPS.length,
+        title: tutorialTitle.textContent,
+        highlight: tutorialHighlightEl ? (tutorialHighlightEl.id || tutorialHighlightEl.getAttribute('aria-labelledby') || tutorialHighlightEl.className) : null,
+        calloutRect: tutorialCallout.getBoundingClientRect().toJSON(),
+        highlightRect: tutorialHighlightEl ? tutorialHighlightEl.getBoundingClientRect().toJSON() : null
+      },
       loadingVisible: !!document.getElementById('boot-tip')
     };
   }

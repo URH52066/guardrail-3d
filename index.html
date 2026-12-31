@@ -377,28 +377,28 @@
     </div>
   </div>
 
-  <!-- 首次进入自动弹出的分步操作教程 / 快捷键说明（可跳过，顶部 ? 按钮随时调出） -->
-  <div id="tutorial-modal" class="tutorial-modal" hidden role="dialog" aria-modal="true" aria-labelledby="tutorial-title">
-    <div class="tutorial-modal__backdrop" data-tutorial-close="skip"></div>
-    <div class="tutorial-card">
-      <div class="tutorial-card__head">
-        <div>
-          <span class="tutorial-card__kicker" id="tutorial-kicker">新手引导 · 1 / 6</span>
-          <h2 class="tutorial-card__title" id="tutorial-title">操作教程与快捷键</h2>
-        </div>
+  <!-- 首次进入自动弹出的气泡式分步教程：云框指向对应功能区域，点高亮区域或「下一步」继续 -->
+  <div id="tutorial-modal" class="tutorial-modal" hidden>
+    <div id="tutorial-backdrop" class="tutorial-modal__backdrop" data-tutorial-close="skip"></div>
+    <div id="tutorial-callout" class="tutorial-callout" role="dialog" aria-labelledby="tutorial-title">
+      <span class="tutorial-callout__arrow" aria-hidden="true"></span>
+      <div class="tutorial-callout__head">
+        <span class="tutorial-card__kicker" id="tutorial-kicker">新手引导 · 1 / 6</span>
         <button type="button" id="tutorial-close" class="tutorial-card__close" aria-label="关闭教程" title="跳过教程">×</button>
       </div>
-      <div class="tutorial-card__body">
-        <p class="tutorial-card__desc" id="tutorial-desc"></p>
-        <div class="tutorial-card__extra" id="tutorial-extra"></div>
+      <h2 class="tutorial-callout__title" id="tutorial-title">操作教程与快捷键</h2>
+      <div class="tutorial-callout__body">
+        <p class="tutorial-callout__desc" id="tutorial-desc"></p>
+        <div class="tutorial-callout__extra" id="tutorial-extra"></div>
+        <p class="tutorial-callout__hint" id="tutorial-hint"></p>
       </div>
-      <div class="tutorial-card__foot">
+      <div class="tutorial-callout__foot">
         <label class="tutorial-card__remember">
           <input type="checkbox" id="tutorial-dont-show" checked />
           <span>不再自动弹出</span>
         </label>
-        <div class="tutorial-card__actions">
-          <button type="button" id="tutorial-skip" class="tutorial-btn tutorial-btn--ghost">跳过教程</button>
+        <div class="tutorial-callout__actions">
+          <button type="button" id="tutorial-skip" class="tutorial-btn tutorial-btn--ghost">跳过</button>
           <button type="button" id="tutorial-prev" class="tutorial-btn">上一步</button>
           <button type="button" id="tutorial-next" class="tutorial-btn tutorial-btn--primary">下一步</button>
         </div>
